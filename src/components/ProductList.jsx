@@ -5,10 +5,14 @@ import FilterSidebar from "./FilterSidebar";
 import { fetchProducts } from "../services/products";
 import { products as fallbackProducts } from "../data";
 
+const ITEMS_PER_PAGE = 6;
+
 export default function ProductList() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [fallbackNotice, setFallbackNotice] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [paginationNotice, setPaginationNotice] = useState(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -67,6 +71,30 @@ export default function ProductList() {
     );
   }
 
+  const totalPages = Math.max(1, Math.ceil(products.length / ITEMS_PER_PAGE));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIndex = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
+  const paginatedProducts = products.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+  const displayPageCount = Math.max(totalPages, 3);
+  const pageNumbers = Array.from({ length: displayPageCount }, (_, i) => i + 1);
+
+  const handlePageChange = (targetPage) => {
+    if (targetPage < 1) {
+      setPaginationNotice("Anda sudah berada di halaman pertama.");
+      return;
+    }
+
+    if (targetPage > totalPages) {
+      setPaginationNotice(
+        `Tidak ada data produk di halaman ${targetPage}. Saat ini total produk hanya ${products.length} item (${totalPages} halaman).`
+      );
+      return;
+    }
+
+    setCurrentPage(targetPage);
+    setPaginationNotice(null);
+  };
+
   return (
     <section className="px-gutter max-w-container-max mx-auto mt-xl">
       {fallbackNotice && (
@@ -104,28 +132,57 @@ export default function ProductList() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-md">
-            {products.map((product) => (
+            {paginatedProducts.map((product) => (
               <ProductCard key={product.id} product={product} />
             ))}
           </div>
 
-          <div className="mt-xl flex justify-center items-center gap-sm">
-            <button className="w-10 h-10 flex items-center justify-center rounded-lg border border-outline-variant hover:border-secondary transition-all">
-              <MaterialIcon name="chevron_left" />
-            </button>
-            <button className="w-10 h-10 flex items-center justify-center rounded-lg bg-secondary text-on-secondary font-label-md">
-              1
-            </button>
-            <button className="w-10 h-10 flex items-center justify-center rounded-lg border border-outline-variant hover:border-secondary font-label-md">
-              2
-            </button>
-            <button className="w-10 h-10 flex items-center justify-center rounded-lg border border-outline-variant hover:border-secondary font-label-md">
-              3
-            </button>
-            <span className="text-outline-variant">...</span>
-            <button className="w-10 h-10 flex items-center justify-center rounded-lg border border-outline-variant hover:border-secondary transition-all">
-              <MaterialIcon name="chevron_right" />
-            </button>
+          <div className="mt-xl flex flex-col items-center gap-sm">
+            <div className="flex justify-center items-center gap-sm">
+              <button
+                type="button"
+                aria-label="Halaman sebelumnya"
+                onClick={() => handlePageChange(safeCurrentPage - 1)}
+                className="w-10 h-10 flex items-center justify-center rounded-lg border border-outline-variant hover:border-secondary transition-all"
+              >
+                <MaterialIcon name="chevron_left" />
+              </button>
+              {pageNumbers.map((page) => {
+                const isActive = page === safeCurrentPage;
+                const isEmptyPage = page > totalPages;
+                return (
+                  <button
+                    key={page}
+                    type="button"
+                    onClick={() => handlePageChange(page)}
+                    className={`w-10 h-10 flex items-center justify-center rounded-lg font-label-md transition-all ${
+                      isActive
+                        ? "bg-secondary text-on-secondary"
+                        : isEmptyPage
+                          ? "border border-outline-variant text-on-surface-variant/60 hover:border-secondary"
+                          : "border border-outline-variant hover:border-secondary"
+                    }`}
+                  >
+                    {page}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                aria-label="Halaman berikutnya"
+                onClick={() => handlePageChange(safeCurrentPage + 1)}
+                className="w-10 h-10 flex items-center justify-center rounded-lg border border-outline-variant hover:border-secondary transition-all"
+              >
+                <MaterialIcon name="chevron_right" />
+              </button>
+            </div>
+
+            {paginationNotice && (
+              <p className="text-body-sm text-secondary bg-secondary/10 border border-secondary/20 rounded-lg px-md py-xs flex items-center gap-xs">
+                <MaterialIcon name="info" className="text-[18px]" />
+                <span>{paginationNotice}</span>
+              </p>
+            )}
           </div>
         </div>
       </div>
