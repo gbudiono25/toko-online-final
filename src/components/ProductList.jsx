@@ -3,25 +3,28 @@ import MaterialIcon from "./MaterialIcon";
 import ProductCard from "./ProductCard";
 import FilterSidebar from "./FilterSidebar";
 import { fetchProducts } from "../services/products";
+import { products as fallbackProducts } from "../data";
 
 export default function ProductList() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [fallbackNotice, setFallbackNotice] = useState(null);
 
   useEffect(() => {
+    let isMounted = true;
+
     async function loadProducts() {
       try {
         const data = await fetchProducts();
-        const normalized = data.map((product) => ({
+        const normalized = (data || []).map((product) => ({
           id: product.id,
           name: product.name,
           category: product.category,
-          rating: product.rating,
-          reviewCount: product.review_count,
-          price: `Rp ${product.price.toLocaleString("id-ID")}`,
+          rating: Number(product.rating) || 0,
+          reviewCount: product.review_count ?? 0,
+          price: `Rp ${Number(product.price || 0).toLocaleString("id-ID")}`,
           oldPrice: product.old_price
-            ? `Rp ${product.old_price.toLocaleString("id-ID")}`
+            ? `Rp ${Number(product.old_price).toLocaleString("id-ID")}`
             : null,
           badge: product.badge_text
             ? {
@@ -32,15 +35,28 @@ export default function ProductList() {
           image: product.image_url,
           alt: product.alt_text,
         }));
-        setProducts(normalized);
+        if (isMounted) {
+          setProducts(normalized);
+          setFallbackNotice(null);
+        }
       } catch (err) {
-        setError(err.message);
+        console.warn("Gagal memuat produk dari Supabase, menggunakan data lokal:", err);
+        if (isMounted) {
+          setProducts(fallbackProducts);
+          setFallbackNotice(err?.message || "Server Supabase tidak dapat dijangkau");
+        }
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     }
 
     loadProducts();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   if (loading) {
@@ -51,16 +67,17 @@ export default function ProductList() {
     );
   }
 
-  if (error) {
-    return (
-      <p className="px-gutter max-w-container-max mx-auto mt-xl text-error">
-        Gagal memuat produk: {error}
-      </p>
-    );
-  }
-
   return (
     <section className="px-gutter max-w-container-max mx-auto mt-xl">
+      {fallbackNotice && (
+        <div className="mb-md rounded-xl border border-amber-300 bg-amber-50 px-md py-sm text-amber-900 text-body-sm flex items-center gap-sm">
+          <MaterialIcon name="info" className="text-[20px] text-amber-600 flex-shrink-0" />
+          <span>
+            Menampilkan data produk lokal karena server Supabase tidak dapat dijangkau ({fallbackNotice}). Periksa status proyek Supabase atau konfigurasi file <code>.env</code> untuk sinkronisasi database.
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-col md:flex-row gap-lg">
         <FilterSidebar />
 
@@ -68,7 +85,9 @@ export default function ProductList() {
           <div className="flex justify-between items-center mb-md">
             <p className="text-body-sm text-on-surface-variant">
               Menampilkan{" "}
-              <span className="font-bold text-on-surface">24 Produk</span>{" "}
+              <span className="font-bold text-on-surface">
+                {products.length} Produk
+              </span>{" "}
               Terbaik
             </p>
             <div className="flex items-center gap-sm">
