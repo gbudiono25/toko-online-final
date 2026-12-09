@@ -1,21 +1,20 @@
 import { supabase, isSupabaseConfigured } from "../lib/supabase";
 
-export const DEFAULT_STORE_SETTINGS = {
+export const EMPTY_STORE_SETTINGS = {
   id: 1,
   store_name: "ProMarket",
-  store_tagline: "Solusi Belanja Profesional",
-  whatsapp_number: "628123456789",
-  contact_email: "cs@promarket.id",
-  store_address: "Jakarta, Indonesia",
-  default_service_fee: 2000,
-  payment_deadline_hours: 24,
-  payment_instructions:
-    "Silakan transfer sesuai total tagihan ke rekening bank tujuan yang dipilih, lalu unggah bukti transfer Anda agar pesanan segera diverifikasi oleh admin.",
+  store_tagline: "",
+  whatsapp_number: "",
+  contact_email: "",
+  store_address: "",
+  default_service_fee: 0,
+  payment_deadline_hours: 48,
+  payment_instructions: "",
 };
 
 export async function fetchStoreSettings() {
   if (!isSupabaseConfigured || !supabase) {
-    return DEFAULT_STORE_SETTINGS;
+    return null;
   }
 
   const { data, error } = await supabase
@@ -25,10 +24,10 @@ export async function fetchStoreSettings() {
     .maybeSingle();
 
   if (error || !data) {
-    return DEFAULT_STORE_SETTINGS;
+    return null;
   }
 
-  return { ...DEFAULT_STORE_SETTINGS, ...data };
+  return data;
 }
 
 export async function updateStoreSettings(payload) {
@@ -38,11 +37,14 @@ export async function updateStoreSettings(payload) {
     id: 1,
     store_name: payload.store_name?.trim() || "ProMarket",
     store_tagline: payload.store_tagline?.trim() || "",
-    whatsapp_number: payload.whatsapp_number?.trim() || "628123456789",
+    whatsapp_number: payload.whatsapp_number?.trim() || "",
     contact_email: payload.contact_email?.trim() || "",
     store_address: payload.store_address?.trim() || "",
-    default_service_fee: Number(payload.default_service_fee) || 0,
-    payment_deadline_hours: Math.max(1, Number(payload.payment_deadline_hours) || 24),
+    default_service_fee: Math.max(0, Number(payload.default_service_fee) || 0),
+    payment_deadline_hours: Math.max(
+      1,
+      Number(payload.payment_deadline_hours) || 48
+    ),
     payment_instructions: payload.payment_instructions?.trim() || "",
     updated_at: new Date().toISOString(),
   };

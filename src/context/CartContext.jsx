@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect, useRef } f
 import { formatRupiah, parsePriceNumber } from "../lib/format";
 
 const CART_STORAGE_KEY = "promarket_cart_v1";
+const PROMO_STORAGE_KEY = "promarket_promo_v1";
 const CartContext = createContext(null);
 
 function loadStoredCart() {
@@ -24,8 +25,17 @@ function loadStoredCart() {
   }
 }
 
+function loadStoredPromo() {
+  try {
+    return localStorage.getItem(PROMO_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
 export function CartProvider({ children }) {
   const [items, setItems] = useState(loadStoredCart);
+  const [promoCode, setPromoCode] = useState(loadStoredPromo);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
 
@@ -36,6 +46,18 @@ export function CartProvider({ children }) {
       // ignore storage quota errors
     }
   }, [items]);
+
+  useEffect(() => {
+    try {
+      if (promoCode) {
+        localStorage.setItem(PROMO_STORAGE_KEY, promoCode);
+      } else {
+        localStorage.removeItem(PROMO_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [promoCode]);
 
   const showToast = useCallback((message) => {
     setToast(message);
@@ -49,7 +71,9 @@ export function CartProvider({ children }) {
 
   const addToCart = useCallback(
     (product) => {
-      const unitPrice = parsePriceNumber(product?.unitPrice ?? product?.priceNumber ?? product?.price);
+      const unitPrice = parsePriceNumber(
+        product?.unitPrice ?? product?.priceNumber ?? product?.price
+      );
       const normalizedProduct = {
         ...product,
         id: product?.id ?? `${product?.name ?? "product"}-${unitPrice}`,
@@ -107,8 +131,35 @@ export function CartProvider({ children }) {
     [showToast]
   );
 
+  const applyPromoCode = useCallback((rawCode) => {
+    const normalized = String(rawCode || "").trim().toUpperCase();
+    if (!normalized) {
+      setPromoCode("");
+      return { ok: true, code: "", message: "" };
+    }
+    if (normalized === "PROMONTHLY") {
+      setPromoCode("PROMONTHLY");
+      return {
+        ok: true,
+        code: "PROMONTHLY",
+        message: "Kode PROMONTHLY berhasil diterapkan (-Rp 50.000).",
+      };
+    }
+    setPromoCode("");
+    return {
+      ok: false,
+      code: "",
+      message: `Kode promo "${normalized}" tidak valid.`,
+    };
+  }, []);
+
+  const clearPromoCode = useCallback(() => {
+    setPromoCode("");
+  }, []);
+
   const clearCart = useCallback(() => {
     setItems([]);
+    setPromoCode("");
   }, []);
 
   const totalQty = items.reduce((sum, it) => sum + it.qty, 0);
@@ -116,6 +167,8 @@ export function CartProvider({ children }) {
     (sum, it) => sum + parsePriceNumber(it.unitPrice ?? it.price) * it.qty,
     0
   );
+  const discountAmount =
+    items.length > 0 && promoCode === "PROMONTHLY" ? 50000 : 0;
 
   return (
     <CartContext.Provider
@@ -128,6 +181,10 @@ export function CartProvider({ children }) {
         clearCart,
         totalQty,
         subtotal,
+        promoCode,
+        discountAmount,
+        applyPromoCode,
+        clearPromoCode,
         toast,
         showToast,
       }}

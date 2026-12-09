@@ -7,7 +7,7 @@ import {
   createBankAccount,
   updateBankAccount,
   deleteBankAccount,
-  DEFAULT_STORE_SETTINGS,
+  EMPTY_STORE_SETTINGS,
 } from "../../services/storeSettings";
 
 const EMPTY_BANK_FORM = {
@@ -20,7 +20,7 @@ const EMPTY_BANK_FORM = {
 };
 
 export default function AdminSettingsPage() {
-  const [settings, setSettings] = useState(DEFAULT_STORE_SETTINGS);
+  const [settings, setSettings] = useState(EMPTY_STORE_SETTINGS);
   const [banks, setBanks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -38,7 +38,7 @@ export default function AdminSettingsPage() {
         fetchStoreSettings(),
         fetchBankAccounts({ activeOnly: false }),
       ]);
-      setSettings(settingsData);
+      setSettings(settingsData || EMPTY_STORE_SETTINGS);
       setBanks(banksData);
     } catch (err) {
       setSettingsFeedback({
@@ -175,7 +175,7 @@ export default function AdminSettingsPage() {
           Profil Toko &amp; Pembayaran
         </h2>
         <p className="text-body-sm text-on-surface-variant">
-          Kelola informasi toko, nomor WhatsApp CS, biaya layanan, dan daftar rekening tujuan transfer bank manual.
+          Kelola informasi toko, nomor WhatsApp resmi, biaya layanan, dan daftar rekening tujuan transfer bank manual.
         </p>
       </header>
 
@@ -186,7 +186,7 @@ export default function AdminSettingsPage() {
       >
         <h3 className="font-headline-sm text-lg text-primary flex items-center gap-xs">
           <MaterialIcon name="store" className="text-secondary" />
-          Informasi Profil Toko &amp; Aturan Checkout
+          Informasi Profil Toko &amp; Aturan Pembayaran
         </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-sm">
@@ -212,18 +212,20 @@ export default function AdminSettingsPage() {
               type="text"
               value={settings.store_tagline || ""}
               onChange={(e) =>
-                setSettings((prev) => ({ ...prev, store_tagline: e.target.value }))
+                setSettings((prev) => ({
+                  ...prev,
+                  store_tagline: e.target.value,
+                }))
               }
               className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm focus:ring-2 focus:ring-secondary outline-none"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-primary mb-1">
-              Nomor WhatsApp Admin (format 628xxx)
+              Nomor WhatsApp Toko (format 628xxx)
             </label>
             <input
               type="text"
-              required
               value={settings.whatsapp_number || ""}
               onChange={(e) =>
                 setSettings((prev) => ({
@@ -231,7 +233,7 @@ export default function AdminSettingsPage() {
                   whatsapp_number: e.target.value,
                 }))
               }
-              placeholder="628123456789"
+              placeholder="Masukkan nomor WhatsApp resmi toko"
               className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm focus:ring-2 focus:ring-secondary outline-none"
             />
           </div>
@@ -243,14 +245,18 @@ export default function AdminSettingsPage() {
               type="email"
               value={settings.contact_email || ""}
               onChange={(e) =>
-                setSettings((prev) => ({ ...prev, contact_email: e.target.value }))
+                setSettings((prev) => ({
+                  ...prev,
+                  contact_email: e.target.value,
+                }))
               }
+              placeholder="Masukkan email resmi toko"
               className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm focus:ring-2 focus:ring-secondary outline-none"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold text-primary mb-1">
-              Biaya Layanan Default (Rp)
+              Biaya Layanan Default (Rp, 0 jika tidak ada)
             </label>
             <input
               type="number"
@@ -267,20 +273,11 @@ export default function AdminSettingsPage() {
           </div>
           <div>
             <label className="block text-xs font-semibold text-primary mb-1">
-              Batas Waktu Transfer (Jam)
+              Aturan Batas Waktu Transfer
             </label>
-            <input
-              type="number"
-              min="1"
-              value={settings.payment_deadline_hours ?? 24}
-              onChange={(e) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  payment_deadline_hours: e.target.value,
-                }))
-              }
-              className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm focus:ring-2 focus:ring-secondary outline-none"
-            />
+            <div className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm bg-surface-container-low text-primary font-semibold">
+              H+2 pkl. 23:59 WIB (sejak konfirmasi tagihan final)
+            </div>
           </div>
           <div className="md:col-span-2">
             <label className="block text-xs font-semibold text-primary mb-1">
@@ -290,14 +287,17 @@ export default function AdminSettingsPage() {
               type="text"
               value={settings.store_address || ""}
               onChange={(e) =>
-                setSettings((prev) => ({ ...prev, store_address: e.target.value }))
+                setSettings((prev) => ({
+                  ...prev,
+                  store_address: e.target.value,
+                }))
               }
               className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm focus:ring-2 focus:ring-secondary outline-none"
             />
           </div>
           <div className="md:col-span-2">
             <label className="block text-xs font-semibold text-primary mb-1">
-              Instruksi Pembayaran (ditampilkan di halaman pembayaran pelanggan)
+              Instruksi Pembayaran (tampil setelah tagihan final dikonfirmasi)
             </label>
             <textarea
               rows={3}
@@ -343,7 +343,6 @@ export default function AdminSettingsPage() {
           Rekening Bank Transfer Manual ({banks.length})
         </h3>
 
-        {/* Form Tambah / Edit Rekening */}
         <form
           onSubmit={handleSubmitBank}
           className="rounded-xl bg-surface-container-low border border-outline-variant p-md space-y-sm"
@@ -367,7 +366,7 @@ export default function AdminSettingsPage() {
             <input
               type="text"
               required
-              placeholder="Nama Bank (mis. BCA)"
+              placeholder="Nama Bank"
               value={bankForm.bank_name}
               onChange={(e) =>
                 setBankForm((prev) => ({ ...prev, bank_name: e.target.value }))
@@ -405,7 +404,10 @@ export default function AdminSettingsPage() {
               placeholder="Cabang (opsional)"
               value={bankForm.branch_name}
               onChange={(e) =>
-                setBankForm((prev) => ({ ...prev, branch_name: e.target.value }))
+                setBankForm((prev) => ({
+                  ...prev,
+                  branch_name: e.target.value,
+                }))
               }
               className="bg-white border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
             />
@@ -425,7 +427,7 @@ export default function AdminSettingsPage() {
                   }
                   className="rounded border-outline-variant text-secondary focus:ring-secondary"
                 />
-                Aktif (tampil di halaman checkout)
+                Aktif (tampil setelah tagihan final dikonfirmasi)
               </label>
               <label className="flex items-center gap-xs text-xs text-on-surface-variant">
                 Urutan:
@@ -468,7 +470,6 @@ export default function AdminSettingsPage() {
           </div>
         )}
 
-        {/* Daftar Rekening */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-body-sm border-collapse">
             <thead>
@@ -487,12 +488,15 @@ export default function AdminSettingsPage() {
                     colSpan={5}
                     className="py-md text-center text-on-surface-variant"
                   >
-                    Belum ada rekening bank. Tambahkan rekening pertama di atas.
+                    Belum ada rekening bank. Tambahkan rekening resmi toko di atas.
                   </td>
                 </tr>
               ) : (
                 banks.map((bank) => (
-                  <tr key={bank.id} className="hover:bg-surface-container-low/50">
+                  <tr
+                    key={bank.id}
+                    className="hover:bg-surface-container-low/50"
+                  >
                     <td className="py-sm pr-sm font-bold text-primary">
                       {bank.bank_name}
                       {bank.branch_name && (

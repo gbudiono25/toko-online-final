@@ -54,6 +54,7 @@ export async function uploadPaymentProof(file, orderNumber) {
 export async function submitPaymentConfirmation({
   orderNumber,
   accessToken,
+  bankAccountId,
   senderBankName,
   senderAccountName,
   transferAmount,
@@ -66,7 +67,7 @@ export async function submitPaymentConfirmation({
     throw new Error("Konfigurasi Supabase belum aktif.");
   }
 
-  const { data, error } = await supabase.rpc("submit_payment_confirmation", {
+  const rpcPayload = {
     p_order_number: orderNumber,
     p_access_token: accessToken,
     p_sender_bank_name: senderBankName,
@@ -76,9 +77,26 @@ export async function submitPaymentConfirmation({
     p_proof_image_path: proofImagePath || null,
     p_proof_image_url: proofImageUrl || null,
     p_customer_note: customerNote || null,
-  });
+  };
 
-  if (error) throw error;
+  if (bankAccountId) {
+    rpcPayload.p_bank_account_id = bankAccountId;
+  }
+
+  const { data, error } = await supabase.rpc(
+    "submit_payment_confirmation",
+    rpcPayload
+  );
+
+  if (error) {
+    const msg = String(error?.message || "");
+    if (msg.includes("p_bank_account_id")) {
+      throw new Error(
+        "Fungsi submit_payment_confirmation di Supabase perlu diperbarui melalui migrasi SQL sebelum mengirim pilihan rekening tujuan."
+      );
+    }
+    throw error;
+  }
   return data;
 }
 
@@ -88,7 +106,7 @@ export async function fetchAdminPaymentConfirmations({ status = "all" } = {}) {
   let query = supabase
     .from("payment_confirmations")
     .select(
-      "*, orders(id, order_number, customer_name, customer_phone, customer_email, total_amount, order_status, payment_status, bank_name_snapshot, bank_account_number_snapshot, bank_account_holder_snapshot, created_at, payment_due_at)"
+      "*, bank_accounts(id, bank_name, account_number, account_holder), orders(id, order_number, customer_name, customer_phone, customer_email, subtotal, shipping_cost, service_fee, discount_amount, total_amount, order_status, payment_status, bank_name_snapshot, bank_account_number_snapshot, bank_account_holder_snapshot, bill_confirmed_at, created_at, payment_due_at)"
     )
     .order("created_at", { ascending: false });
 
@@ -97,7 +115,22 @@ export async function fetchAdminPaymentConfirmations({ status = "all" } = {}) {
   }
 
   const { data, error } = await query;
-  if (error) throw error;
+  if (error) {
+    // Fallback query jika kolom bill_confirmed_at belum dimigrasi
+    const fallbackQuery = supabase
+      .from("payment_confirmations")
+      .select(
+        "*, bank_accounts(id, bank_name, account_number, account_holder), orders(id, order_number, customer_name, customer_phone, customer_email, subtotal, shipping_cost, service_fee, discount_amount, total_amount, order_status, payment_status, bank_name_snapshot, bank_account_number_snapshot, bank_account_holder_snapshot, created_at, payment_due_at)"
+      )
+      .order("created_at", { ascending: false });
+    const finalQuery =
+      status && status !== "all"
+        ? fallbackQuery.eq("verification_status", status)
+        : fallbackQuery;
+    const fallbackRes = await finalQuery;
+    if (fallbackRes.error) throw fallbackRes.error;
+    return fallbackRes.data || [];
+  }
   return data || [];
 }
 

@@ -10,6 +10,7 @@ import {
   formatDateTime,
   formatDate,
   VERIFICATION_STATUS_META,
+  ORDER_STATUS_META,
 } from "../../lib/format";
 
 const TABS = [
@@ -53,7 +54,8 @@ export default function AdminPaymentsPage() {
     if (decision === "rejected" && !note) {
       setActionErrorById((prev) => ({
         ...prev,
-        [conf.id]: "Isi alasan penolakan pada kolom Catatan Admin terlebih dahulu.",
+        [conf.id]:
+          "Isi alasan penolakan pada kolom Catatan Admin terlebih dahulu.",
       }));
       return;
     }
@@ -86,7 +88,7 @@ export default function AdminPaymentsPage() {
             Verifikasi Pembayaran Transfer Bank
           </h2>
           <p className="text-body-sm text-on-surface-variant">
-            Cocokkan mutasi rekening dengan bukti transfer pelanggan sebelum menyetujui pembayaran.
+            Cocokkan mutasi rekening toko dengan bukti transfer pelanggan sebelum menyetujui pembayaran dan memotong stok.
           </p>
         </div>
         <button
@@ -127,7 +129,10 @@ export default function AdminPaymentsPage() {
         <p className="text-on-surface-variant">Memuat antrean verifikasi...</p>
       ) : confirmations.length === 0 ? (
         <div className="bg-white rounded-xl border border-outline-variant p-xl text-center space-y-xs">
-          <MaterialIcon name="task_alt" className="text-[40px] text-outline-variant" />
+          <MaterialIcon
+            name="task_alt"
+            className="text-[40px] text-outline-variant"
+          />
           <p className="text-on-surface-variant font-medium">
             Tidak ada data konfirmasi pembayaran pada kategori ini.
           </p>
@@ -136,9 +141,18 @@ export default function AdminPaymentsPage() {
         <div className="space-y-md">
           {confirmations.map((conf) => {
             const order = conf.orders || {};
+            const targetBank = conf.bank_accounts || null;
+            const bankDisplay = targetBank
+              ? `Bank ${targetBank.bank_name} (${targetBank.account_number})`
+              : order.bank_name_snapshot
+                ? `Bank ${order.bank_name_snapshot} (${order.bank_account_number_snapshot})`
+                : "-";
             const vMeta =
               VERIFICATION_STATUS_META[conf.verification_status] ||
               VERIFICATION_STATUS_META.pending;
+            const oMeta =
+              ORDER_STATUS_META[order.order_status] ||
+              ORDER_STATUS_META.waiting_verification;
             const amountMatches =
               Number(conf.transfer_amount) === Number(order.total_amount);
             const isPdf = String(conf.proof_image_url || "")
@@ -158,7 +172,12 @@ export default function AdminPaymentsPage() {
                     <span
                       className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${vMeta.className}`}
                     >
-                      {vMeta.label}
+                      Bukti: {vMeta.label}
+                    </span>
+                    <span
+                      className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${oMeta.className}`}
+                    >
+                      Pesanan: {oMeta.label}
                     </span>
                     {!amountMatches && (
                       <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
@@ -173,24 +192,29 @@ export default function AdminPaymentsPage() {
 
                 {/* Perbandingan Side-by-Side */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-md text-body-sm">
-                  {/* Sisi Tagihan */}
+                  {/* Sisi Tagihan Final */}
                   <div className="lg:col-span-4 rounded-lg bg-surface-container-low p-sm space-y-1">
                     <p className="text-xs font-bold uppercase text-on-surface-variant">
-                      Tagihan Pesanan
+                      Tagihan Final Pesanan
                     </p>
-                    <p className="font-bold text-primary">{order.customer_name}</p>
+                    <p className="font-bold text-primary">
+                      {order.customer_name}
+                    </p>
                     <p className="text-xs text-on-surface-variant">
                       {order.customer_phone}
                     </p>
                     <p className="pt-1">
-                      Bank Tujuan:{" "}
-                      <strong>
-                        {order.bank_name_snapshot || "-"} (
-                        {order.bank_account_number_snapshot || "-"})
-                      </strong>
+                      Rekening Tujuan: <strong>{bankDisplay}</strong>
+                    </p>
+                    <p className="text-xs text-on-surface-variant">
+                      Subtotal {formatRupiah(order.subtotal)} + Ongkir{" "}
+                      {formatRupiah(order.shipping_cost)}
+                      {Number(order.service_fee) > 0
+                        ? ` + Biaya Lain ${formatRupiah(order.service_fee)}`
+                        : ""}
                     </p>
                     <p>
-                      Total Tagihan:{" "}
+                      Total Tagihan Final:{" "}
                       <strong className="text-secondary text-base">
                         {formatRupiah(order.total_amount)}
                       </strong>
@@ -244,7 +268,10 @@ export default function AdminPaymentsPage() {
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-xs bg-white border border-secondary text-secondary px-sm py-xs rounded-lg text-xs font-bold hover:bg-secondary hover:text-white transition-colors my-md"
                       >
-                        <MaterialIcon name="picture_as_pdf" className="text-[18px]" />
+                        <MaterialIcon
+                          name="picture_as_pdf"
+                          className="text-[18px]"
+                        />
                         Buka Dokumen PDF
                       </a>
                     ) : (
@@ -290,7 +317,10 @@ export default function AdminPaymentsPage() {
                           onClick={() => handleDecision(conf, "approved")}
                           className="bg-emerald-600 text-white px-md py-xs rounded-lg text-xs font-bold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1"
                         >
-                          <MaterialIcon name="check_circle" className="text-[16px]" />
+                          <MaterialIcon
+                            name="check_circle"
+                            className="text-[16px]"
+                          />
                           Setujui
                         </button>
                         <button

@@ -20,6 +20,7 @@ import {
 } from "react-router-dom";
 
 const CartPage = lazy(() => import("./pages/CartPage"));
+const CheckoutPage = lazy(() => import("./pages/CheckoutPage"));
 const OrderPaymentPage = lazy(() => import("./pages/OrderPaymentPage"));
 const OrdersHistoryPage = lazy(() => import("./pages/OrdersHistoryPage"));
 const AdminLoginPage = lazy(() => import("./pages/admin/AdminLoginPage"));
@@ -72,6 +73,7 @@ function AppShell() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/cart" element={<CartPage />} />
+          <Route path="/checkout" element={<CheckoutPage />} />
           <Route path="/orders" element={<OrdersHistoryPage />} />
           <Route path="/order/:orderNumber" element={<OrderPaymentPage />} />
 

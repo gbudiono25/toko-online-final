@@ -25,6 +25,24 @@ export function formatDateTime(isoString) {
   });
 }
 
+export function formatDateTimeWIB(isoString) {
+  if (!isoString) return "-";
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return "-";
+  const formatted = date
+    .toLocaleString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+    .replace(/(\d{2})\.(\d{2})$/, "$1:$2");
+  return `${formatted} WIB`;
+}
+
 export function formatDate(dateString) {
   if (!dateString) return "-";
   const date = new Date(dateString);
@@ -37,12 +55,16 @@ export function formatDate(dateString) {
 }
 
 export const ORDER_STATUS_META = {
+  awaiting_store_confirmation: {
+    label: "Menunggu Konfirmasi Toko",
+    className: "bg-slate-100 text-slate-800 border border-slate-300",
+  },
   pending_payment: {
     label: "Menunggu Pembayaran",
     className: "bg-amber-100 text-amber-800 border border-amber-200",
   },
   waiting_verification: {
-    label: "Menunggu Verifikasi",
+    label: "Menunggu Verifikasi Admin",
     className: "bg-blue-100 text-blue-800 border border-blue-200",
   },
   paid: {
@@ -68,12 +90,20 @@ export const ORDER_STATUS_META = {
 };
 
 export const PAYMENT_STATUS_META = {
+  not_ready: {
+    label: "Menunggu Tagihan Final",
+    className: "bg-slate-100 text-slate-700 border border-slate-300",
+  },
   unpaid: {
     label: "Belum Dibayar",
     className: "bg-amber-100 text-amber-800 border border-amber-200",
   },
+  overdue: {
+    label: "Batas Pembayaran Terlewati",
+    className: "bg-red-100 text-red-800 border border-red-200",
+  },
   waiting_verification: {
-    label: "Menunggu Verifikasi",
+    label: "Menunggu Verifikasi Admin",
     className: "bg-blue-100 text-blue-800 border border-blue-200",
   },
   verified: {
@@ -81,14 +111,14 @@ export const PAYMENT_STATUS_META = {
     className: "bg-emerald-100 text-emerald-800 border border-emerald-200",
   },
   rejected: {
-    label: "Ditolak",
+    label: "Bukti Ditolak",
     className: "bg-red-100 text-red-800 border border-red-200",
   },
 };
 
 export const VERIFICATION_STATUS_META = {
   pending: {
-    label: "Menunggu Verifikasi",
+    label: "Menunggu Verifikasi Admin",
     className: "bg-blue-100 text-blue-800 border border-blue-200",
   },
   approved: {
@@ -103,7 +133,7 @@ export const VERIFICATION_STATUS_META = {
 
 export function normalizeWhatsAppNumber(raw) {
   const digits = String(raw || "").replace(/\D/g, "");
-  if (!digits) return "628123456789";
+  if (!digits) return "";
   if (digits.startsWith("0")) return `62${digits.slice(1)}`;
   return digits;
 }

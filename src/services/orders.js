@@ -30,6 +30,22 @@ export function getSavedTokenForOrder(orderNumber) {
   return found?.accessToken || "";
 }
 
+function mapSchemaError(error, fallbackMessage) {
+  const msg = String(error?.message || "");
+  if (
+    msg.includes("Rekening bank tujuan tidak valid") ||
+    msg.includes("Could not find the function public.confirm_order_bill") ||
+    msg.includes("Could not find the function public.extend_payment_deadline") ||
+    msg.includes("bill_confirmed_at") ||
+    msg.includes("awaiting_store_confirmation")
+  ) {
+    return new Error(
+      "Skema/RPC Supabase belum diperbarui ke alur konfirmasi tagihan toko. Silakan jalankan file supabase-order-confirmation-flow.sql di Supabase SQL Editor terlebih dahulu."
+    );
+  }
+  return error instanceof Error ? error : new Error(msg || fallbackMessage);
+}
+
 export async function createOrder(payload) {
   if (!isSupabaseConfigured || !supabase) {
     throw new Error("Konfigurasi Supabase belum aktif.");
@@ -39,7 +55,7 @@ export async function createOrder(payload) {
     p_payload: payload,
   });
 
-  if (error) throw error;
+  if (error) throw mapSchemaError(error, "Gagal membuat pesanan.");
   return data;
 }
 
@@ -57,7 +73,11 @@ export async function fetchOrderByToken(orderNumber, accessToken) {
   return data;
 }
 
-export async function fetchAdminOrders({ orderStatus = "all", paymentStatus = "all", search = "" } = {}) {
+export async function fetchAdminOrders({
+  orderStatus = "all",
+  paymentStatus = "all",
+  search = "",
+} = {}) {
   if (!supabase) throw new Error("Konfigurasi Supabase belum aktif.");
 
   let query = supabase
@@ -85,7 +105,44 @@ export async function fetchAdminOrders({ orderStatus = "all", paymentStatus = "a
   return data || [];
 }
 
-export async function updateAdminOrderStatus(orderId, { order_status, tracking_number }) {
+export async function confirmAdminOrderBill(
+  orderId,
+  { shipping_cost, shipping_method, service_fee, admin_note }
+) {
+  if (!supabase) throw new Error("Konfigurasi Supabase belum aktif.");
+
+  const { data, error } = await supabase.rpc("confirm_order_bill", {
+    p_order_id: orderId,
+    p_shipping_cost: Math.max(0, Number(shipping_cost) || 0),
+    p_shipping_method: shipping_method?.trim() || null,
+    p_service_fee: Math.max(0, Number(service_fee) || 0),
+    p_admin_note: admin_note?.trim() || null,
+  });
+
+  if (error) {
+    throw mapSchemaError(error, "Gagal mengonfirmasi tagihan final pesanan.");
+  }
+  return data;
+}
+
+export async function extendAdminPaymentDeadline(orderId, { admin_note } = {}) {
+  if (!supabase) throw new Error("Konfigurasi Supabase belum aktif.");
+
+  const { data, error } = await supabase.rpc("extend_payment_deadline", {
+    p_order_id: orderId,
+    p_admin_note: admin_note?.trim() || null,
+  });
+
+  if (error) {
+    throw mapSchemaError(error, "Gagal memperpanjang batas pembayaran.");
+  }
+  return data;
+}
+
+export async function updateAdminOrderStatus(
+  orderId,
+  { order_status, tracking_number }
+) {
   if (!supabase) throw new Error("Konfigurasi Supabase belum aktif.");
 
   const updateBody = {

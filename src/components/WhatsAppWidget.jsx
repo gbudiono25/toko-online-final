@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchStoreSettings, DEFAULT_STORE_SETTINGS } from "../services/storeSettings";
+import { fetchStoreSettings } from "../services/storeSettings";
 import { normalizeWhatsAppNumber } from "../lib/format";
 
 export default function WhatsAppWidget() {
   const [isOpen, setIsOpen] = useState(false);
-  const [storeInfo, setStoreInfo] = useState(DEFAULT_STORE_SETTINGS);
+  const [storeInfo, setStoreInfo] = useState(null);
   const bubbleRef = useRef(null);
   const toggleRef = useRef(null);
 
@@ -36,7 +36,10 @@ export default function WhatsAppWidget() {
     return () => window.removeEventListener("click", handleClick);
   }, [isOpen]);
 
-  const waNumber = normalizeWhatsAppNumber(storeInfo.whatsapp_number);
+  const waNumber = normalizeWhatsAppNumber(storeInfo?.whatsapp_number);
+  if (!waNumber) {
+    return null;
+  }
 
   return (
     <div className="fixed bottom-6 right-6 z-[100] flex flex-col items-end gap-sm group pointer-events-none">
@@ -53,7 +56,9 @@ export default function WhatsAppWidget() {
             <span className="material-symbols-outlined text-[20px]">person</span>
           </div>
           <div>
-            <p className="text-[12px] font-bold">Admin {storeInfo.store_name || "ProMarket"}</p>
+            <p className="text-[12px] font-bold">
+              Admin {storeInfo?.store_name || "ProMarket"}
+            </p>
             <div className="flex items-center gap-1">
               <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
               <span className="text-[10px] text-on-surface-variant">Online</span>
@@ -61,7 +66,7 @@ export default function WhatsAppWidget() {
           </div>
         </div>
         <p className="text-xs text-on-surface-variant mb-sm">
-          Halo! Ada yang bisa kami bantu seputar produk atau pembayaran hari ini?
+          Halo! Ada yang bisa kami bantu seputar pesanan atau produk hari ini?
         </p>
         <a
           className="block w-full py-2 bg-green-500 text-white text-center rounded-lg text-xs font-bold hover:bg-green-600 transition-colors"
