@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { CartProvider, useCart } from "./context/CartContext";
+import { AuthProvider } from "./context/AuthContext";
 import Header from "./components/Header";
 import Hero from "./components/Hero";
 import Categories from "./components/Categories";
@@ -8,9 +9,23 @@ import FeaturesBar from "./components/FeaturesBar";
 import Footer from "./components/Footer";
 import WhatsAppWidget from "./components/WhatsAppWidget";
 import MaterialIcon from "./components/MaterialIcon";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import AdminRoute from "./components/admin/AdminRoute";
+import AdminLayout from "./components/admin/AdminLayout";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+} from "react-router-dom";
 
 const CartPage = lazy(() => import("./pages/CartPage"));
+const OrderPaymentPage = lazy(() => import("./pages/OrderPaymentPage"));
+const OrdersHistoryPage = lazy(() => import("./pages/OrdersHistoryPage"));
+const AdminLoginPage = lazy(() => import("./pages/admin/AdminLoginPage"));
+const AdminOrdersPage = lazy(() => import("./pages/admin/AdminOrdersPage"));
+const AdminPaymentsPage = lazy(() => import("./pages/admin/AdminPaymentsPage"));
+const AdminSettingsPage = lazy(() => import("./pages/admin/AdminSettingsPage"));
 
 function Toast() {
   const { toast } = useCart();
@@ -40,27 +55,55 @@ function Home() {
   );
 }
 
-export default function App() {
+function AppShell() {
+  const location = useLocation();
+  const isAdminRoute = location.pathname.startsWith("/admin");
+
   return (
-    <CartProvider>
-      <BrowserRouter>
-        <div className="bg-background text-on-surface font-body selection:bg-secondary-container selection:text-on-secondary-container min-h-screen">
-          <Header />
-          <Suspense
-            fallback={
-              <div className="min-h-[40vh] flex items-center justify-center text-on-surface-variant">
-                Memuat halaman...
-              </div>
+    <div className="bg-background text-on-surface font-body selection:bg-secondary-container selection:text-on-secondary-container min-h-screen">
+      {!isAdminRoute && <Header />}
+      <Suspense
+        fallback={
+          <div className="min-h-[40vh] flex items-center justify-center text-on-surface-variant">
+            Memuat halaman...
+          </div>
+        }
+      >
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/cart" element={<CartPage />} />
+          <Route path="/orders" element={<OrdersHistoryPage />} />
+          <Route path="/order/:orderNumber" element={<OrderPaymentPage />} />
+
+          <Route path="/admin/login" element={<AdminLoginPage />} />
+          <Route
+            path="/admin"
+            element={
+              <AdminRoute>
+                <AdminLayout />
+              </AdminRoute>
             }
           >
-            <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/cart" element={<CartPage />} />
-            </Routes>
-          </Suspense>
-          <Toast />
-        </div>
-      </BrowserRouter>
-    </CartProvider>
+            <Route index element={<Navigate to="/admin/orders" replace />} />
+            <Route path="orders" element={<AdminOrdersPage />} />
+            <Route path="payments" element={<AdminPaymentsPage />} />
+            <Route path="settings" element={<AdminSettingsPage />} />
+          </Route>
+        </Routes>
+      </Suspense>
+      {!isAdminRoute && <Toast />}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <CartProvider>
+        <BrowserRouter>
+          <AppShell />
+        </BrowserRouter>
+      </CartProvider>
+    </AuthProvider>
   );
 }

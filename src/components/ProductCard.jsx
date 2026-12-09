@@ -27,11 +27,15 @@ export default function ProductCard({ product }) {
 
     const normalizedProduct = {
       id: product?.id ?? `${product?.name ?? "product"}-${product?.price ?? "0"}`,
+      productId: product?.productId ?? product?.id ?? null,
+      variantId: product?.variantId ?? null,
+      variantName: product?.variantName ?? "Default",
       name: product?.name ?? "Produk",
       category: product?.category ?? "",
       rating: product?.rating ?? 0,
       reviewCount: product?.reviewCount ?? product?.review_count ?? 0,
-      price: product?.price ?? `Rp ${Number(product?.priceNumber ?? 0).toLocaleString("id-ID")}`,
+      unitPrice: product?.unitPrice ?? product?.priceNumber ?? null,
+      price: product?.price ?? `Rp ${Number(product?.unitPrice ?? product?.priceNumber ?? 0).toLocaleString("id-ID")}`,
       oldPrice: product?.oldPrice ?? null,
       badge: product?.badge ?? null,
       image: product?.image ?? product?.image_url ?? null,

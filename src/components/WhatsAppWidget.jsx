@@ -1,9 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from "react";
+import { fetchStoreSettings, DEFAULT_STORE_SETTINGS } from "../services/storeSettings";
+import { normalizeWhatsAppNumber } from "../lib/format";
 
 export default function WhatsAppWidget() {
-  const [isOpen, setIsOpen] = useState(false)
-  const bubbleRef = useRef(null)
-  const toggleRef = useRef(null)
+  const [isOpen, setIsOpen] = useState(false);
+  const [storeInfo, setStoreInfo] = useState(DEFAULT_STORE_SETTINGS);
+  const bubbleRef = useRef(null);
+  const toggleRef = useRef(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    fetchStoreSettings()
+      .then((data) => {
+        if (isMounted && data) setStoreInfo(data);
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     function handleClick(e) {
@@ -14,12 +29,14 @@ export default function WhatsAppWidget() {
         !bubbleRef.current.contains(e.target) &&
         isOpen
       ) {
-        setIsOpen(false)
+        setIsOpen(false);
       }
     }
-    window.addEventListener('click', handleClick)
-    return () => window.removeEventListener('click', handleClick)
-  }, [isOpen])
+    window.addEventListener("click", handleClick);
+    return () => window.removeEventListener("click", handleClick);
+  }, [isOpen]);
+
+  const waNumber = normalizeWhatsAppNumber(storeInfo.whatsapp_number);
 
   return (
     <div className="fixed bottom-6 right-6 z-[100] flex flex-col items-end gap-sm group pointer-events-none">
@@ -27,8 +44,8 @@ export default function WhatsAppWidget() {
         ref={bubbleRef}
         className={`bg-white p-sm rounded-2xl shadow-xl border border-outline-variant max-w-xs mb-sm transition-all duration-300 transform origin-bottom-right ${
           isOpen
-            ? 'scale-100 opacity-100 pointer-events-auto'
-            : 'scale-0 opacity-0 pointer-events-none'
+            ? "scale-100 opacity-100 pointer-events-auto"
+            : "scale-0 opacity-0 pointer-events-none"
         }`}
       >
         <div className="flex items-center gap-sm mb-xs">
@@ -36,7 +53,7 @@ export default function WhatsAppWidget() {
             <span className="material-symbols-outlined text-[20px]">person</span>
           </div>
           <div>
-            <p className="text-[12px] font-bold">Admin ProMarket</p>
+            <p className="text-[12px] font-bold">Admin {storeInfo.store_name || "ProMarket"}</p>
             <div className="flex items-center gap-1">
               <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
               <span className="text-[10px] text-on-surface-variant">Online</span>
@@ -44,11 +61,11 @@ export default function WhatsAppWidget() {
           </div>
         </div>
         <p className="text-xs text-on-surface-variant mb-sm">
-          Halo! Ada yang bisa kami bantu seputar produk ProMarket hari ini?
+          Halo! Ada yang bisa kami bantu seputar produk atau pembayaran hari ini?
         </p>
         <a
           className="block w-full py-2 bg-green-500 text-white text-center rounded-lg text-xs font-bold hover:bg-green-600 transition-colors"
-          href="https://wa.me/628123456789"
+          href={`https://wa.me/${waNumber}`}
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -67,5 +84,5 @@ export default function WhatsAppWidget() {
         <span className="absolute top-0 right-0 w-4 h-4 bg-error rounded-full border-2 border-white"></span>
       </button>
     </div>
-  )
+  );
 }

@@ -20,25 +20,35 @@ export default function ProductList() {
     async function loadProducts() {
       try {
         const data = await fetchProducts();
-        const normalized = (data || []).map((product) => ({
-          id: product.id,
-          name: product.name,
-          category: product.category,
-          rating: Number(product.rating) || 0,
-          reviewCount: product.review_count ?? 0,
-          price: `Rp ${Number(product.price || 0).toLocaleString("id-ID")}`,
-          oldPrice: product.old_price
-            ? `Rp ${Number(product.old_price).toLocaleString("id-ID")}`
-            : null,
-          badge: product.badge_text
-            ? {
-                text: product.badge_text,
-                type: product.badge_type || "secondary",
-              }
-            : null,
-          image: product.image_url,
-          alt: product.alt_text,
-        }));
+        const normalized = (data || []).map((product) => {
+          const activeVariant = Array.isArray(product.product_variants)
+            ? product.product_variants.find((v) => v.is_active) || product.product_variants[0]
+            : null;
+          const unitPrice = Number(product.price || 0);
+          return {
+            id: product.id,
+            productId: product.id,
+            variantId: activeVariant?.id || null,
+            variantName: activeVariant?.name || "Default",
+            name: product.name,
+            category: product.category,
+            rating: Number(product.rating) || 0,
+            reviewCount: product.review_count ?? 0,
+            unitPrice,
+            price: `Rp ${unitPrice.toLocaleString("id-ID")}`,
+            oldPrice: product.old_price
+              ? `Rp ${Number(product.old_price).toLocaleString("id-ID")}`
+              : null,
+            badge: product.badge_text
+              ? {
+                  text: product.badge_text,
+                  type: product.badge_type || "secondary",
+                }
+              : null,
+            image: product.image_url,
+            alt: product.alt_text,
+          };
+        });
         if (isMounted) {
           setProducts(normalized);
           setFallbackNotice(null);

@@ -1,21 +1,27 @@
-import MaterialIcon from './MaterialIcon'
-import { useCart } from '../context/CartContext'
-import { useNavigate } from 'react-router-dom'
+import MaterialIcon from "./MaterialIcon";
+import { useCart } from "../context/CartContext";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 
 export default function Header() {
-  const { totalQty } = useCart()
-  const navigate = useNavigate()
+  const { totalQty } = useCart();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const handleCartClick = (event) => {
-    event.preventDefault()
-    navigate('/cart')
-  }
+    event.preventDefault();
+    navigate("/cart");
+  };
 
   return (
     <header className="bg-surface w-full top-0 sticky z-50 border-b border-outline-variant shadow-sm h-20 flex items-center transition-all duration-300">
       <nav className="flex justify-between items-center px-gutter max-w-container-max mx-auto w-full gap-md">
         <div className="flex items-center gap-sm">
-          <span className="font-headline-sm text-headline-sm font-bold text-primary">ProMarket</span>
+          <Link
+            to="/"
+            className="font-headline-sm text-headline-sm font-bold text-primary hover:text-secondary transition-colors"
+          >
+            ProMarket
+          </Link>
         </div>
 
         <div className="flex-1 max-w-xl relative group">
@@ -30,32 +36,46 @@ export default function Header() {
         </div>
 
         <div className="hidden lg:flex items-center gap-md">
-          <a
-            className="font-body-md text-body-md text-secondary font-semibold border-b-2 border-secondary pb-1 transition-colors"
-            href="#"
+          <Link
+            className={`font-body-md text-body-md transition-colors pb-1 ${
+              location.pathname === "/"
+                ? "text-secondary font-semibold border-b-2 border-secondary"
+                : "text-on-surface-variant hover:text-secondary"
+            }`}
+            to="/"
           >
-            Categories
-          </a>
-          <a
-            className="font-body-md text-body-md text-on-surface-variant hover:text-secondary transition-colors"
-            href="#"
+            Katalog
+          </Link>
+          <Link
+            className={`font-body-md text-body-md transition-colors pb-1 ${
+              location.pathname.startsWith("/orders") ||
+              location.pathname.startsWith("/order/")
+                ? "text-secondary font-semibold border-b-2 border-secondary"
+                : "text-on-surface-variant hover:text-secondary"
+            }`}
+            to="/orders"
           >
-            New Arrivals
-          </a>
-          <a
-            className="font-body-md text-body-md text-on-surface-variant hover:text-secondary transition-colors"
-            href="#"
+            Pesanan Saya
+          </Link>
+          <Link
+            className="font-body-md text-body-md text-on-surface-variant hover:text-secondary transition-colors pb-1"
+            to="/admin"
           >
-            Deals
-          </a>
+            Admin
+          </Link>
         </div>
 
         <div className="flex items-center gap-sm">
-          <button className="p-xs text-on-surface-variant hover:text-secondary transition-colors relative">
-            <MaterialIcon name="favorite" />
-          </button>
+          <Link
+            to="/orders"
+            title="Riwayat & Status Pesanan"
+            className="p-xs text-on-surface-variant hover:text-secondary transition-colors relative"
+          >
+            <MaterialIcon name="receipt_long" />
+          </Link>
           <button
             type="button"
+            title="Keranjang Belanja"
             onClick={handleCartClick}
             className="p-xs text-on-surface-variant hover:text-secondary transition-colors relative"
           >
@@ -66,11 +86,15 @@ export default function Header() {
               </span>
             )}
           </button>
-          <button className="p-xs text-on-surface-variant hover:text-secondary transition-colors">
-            <MaterialIcon name="account_circle" />
-          </button>
+          <Link
+            to="/admin"
+            title="Admin Console"
+            className="p-xs text-on-surface-variant hover:text-secondary transition-colors"
+          >
+            <MaterialIcon name="admin_panel_settings" />
+          </Link>
         </div>
       </nav>
     </header>
-  )
+  );
 }
