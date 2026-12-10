@@ -25,7 +25,7 @@ import {
 } from "../../lib/orderStatus";
 
 const ORDER_STATUS_OPTIONS = [
-  { value: "awaiting_store_confirmation", label: "Menunggu Konfirmasi Toko" },
+  { value: "awaiting_store_confirmation", label: "Perlu Konfirmasi Toko" },
   { value: "pending_payment", label: "Menunggu Pembayaran" },
   { value: "waiting_verification", label: "Menunggu Verifikasi Admin" },
   { value: "paid", label: "Pembayaran Lunas" },
@@ -34,6 +34,18 @@ const ORDER_STATUS_OPTIONS = [
   { value: "completed", label: "Selesai" },
   { value: "cancelled", label: "Dibatalkan" },
 ];
+
+function getAdminOrderStatusMeta(status) {
+  if (status === "awaiting_store_confirmation") {
+    return {
+      label: "Perlu Konfirmasi Toko",
+      className: "bg-amber-100 text-amber-900 border border-amber-300",
+    };
+  }
+  return (
+    ORDER_STATUS_META[status] || ORDER_STATUS_META.awaiting_store_confirmation
+  );
+}
 
 export default function AdminOrdersPage() {
   const [orders, setOrders] = useState([]);
@@ -395,15 +407,13 @@ export default function AdminOrdersPage() {
                     order,
                     order.payment_confirmations || []
                   );
-                  const oMeta =
-                    ORDER_STATUS_META[order.order_status] ||
-                    ORDER_STATUS_META.awaiting_store_confirmation;
+                  const oMeta = getAdminOrderStatusMeta(order.order_status);
                   const pKey = getEffectivePaymentStatusKey(
                     order,
                     order.payment_confirmations || []
                   );
                   const pMeta =
-                    PAYMENT_STATUS_META[pKey] || PAYMENT_STATUS_META.not_ready;
+                    PAYMENT_STATUS_META[pKey] || PAYMENT_STATUS_META.unpaid;
 
                   return (
                     <tr
@@ -553,12 +563,15 @@ export default function AdminOrdersPage() {
                   Status Terpisah
                 </p>
                 <p className="text-xs">
+                  Metode Pengiriman:{" "}
+                  <strong className="text-primary">
+                    {selectedOrder.shipping_method || "-"}
+                  </strong>
+                </p>
+                <p className="text-xs">
                   Status Pesanan:{" "}
                   <strong className="text-primary">
-                    {(
-                      ORDER_STATUS_META[selectedOrder.order_status] ||
-                      ORDER_STATUS_META.awaiting_store_confirmation
-                    ).label}
+                    {getAdminOrderStatusMeta(selectedOrder.order_status).label}
                   </strong>
                 </p>
                 <p className="text-xs">
@@ -570,7 +583,7 @@ export default function AdminOrdersPage() {
                           selectedOrder,
                           selectedOrder.payment_confirmations || []
                         )
-                      ] || PAYMENT_STATUS_META.not_ready
+                      ] || PAYMENT_STATUS_META.unpaid
                     ).label}
                   </strong>
                 </p>

@@ -11,7 +11,12 @@
 alter table public.orders
   add column if not exists bill_confirmed_at timestamptz,
   add column if not exists bill_confirmed_by uuid references auth.users(id) on delete set null,
-  add column if not exists bill_admin_note text;
+  add column if not exists bill_admin_note text,
+  add column if not exists client_request_id text;
+
+create unique index if not exists idx_orders_client_request_id
+  on public.orders(client_request_id)
+  where client_request_id is not null;
 
 alter table public.orders
   alter column payment_due_at drop not null;
@@ -64,9 +69,11 @@ create or replace function public.create_order(p_payload jsonb)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
+  v_existing public.orders%rowtype;
+  v_client_request_id text := nullif(trim(coalesce(p_payload->>'client_request_id', '')), '');
   v_order_id uuid;
   v_order_number text;
   v_access_token text;
@@ -80,7 +87,27 @@ declare
   v_product_id uuid;
   v_variant_id uuid;
   v_db_product record;
+  v_attempt integer := 0;
 begin
+  if v_client_request_id is not null then
+    select * into v_existing
+    from public.orders
+    where client_request_id = v_client_request_id;
+
+    if found then
+      return jsonb_build_object(
+        'id', v_existing.id,
+        'order_number', v_existing.order_number,
+        'access_token', v_existing.access_token,
+        'total_amount', v_existing.total_amount,
+        'order_status', v_existing.order_status,
+        'payment_status', v_existing.payment_status,
+        'bill_confirmed_at', v_existing.bill_confirmed_at,
+        'payment_due_at', v_existing.payment_due_at,
+        'deduplicated', true
+      );
+    end if;
+  end if;
   if jsonb_typeof(p_payload->'items') <> 'array' or jsonb_array_length(p_payload->'items') = 0 then
     raise exception 'Keranjang belanja tidak boleh kosong.';
   end if;
@@ -129,10 +156,20 @@ begin
 
   -- Total sementara (ongkir = 0 & biaya layanan = 0 sampai toko mengonfirmasi tagihan final)
   v_provisional_total := greatest(0, v_subtotal - v_discount);
-  v_order_number := 'PM-' || to_char(now() at time zone 'Asia/Jakarta', 'YYYYMMDD') || '-' || upper(substr(encode(gen_random_bytes(3), 'hex'), 1, 6));
-  v_access_token := encode(gen_random_bytes(16), 'hex');
+  loop
+    v_attempt := v_attempt + 1;
+    v_order_number := 'PM-'
+      || to_char(now() at time zone 'Asia/Jakarta', 'YYYYMMDD')
+      || '-'
+      || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6));
+    exit when not exists (
+      select 1 from public.orders where order_number = v_order_number
+    ) or v_attempt >= 5;
+  end loop;
+  v_access_token := replace(gen_random_uuid()::text, '-', '');
 
   insert into public.orders (
+    client_request_id,
     order_number,
     access_token,
     customer_name,
@@ -160,6 +197,7 @@ begin
     payment_due_at
   )
   values (
+    v_client_request_id,
     v_order_number,
     v_access_token,
     trim(p_payload->>'customer_name'),

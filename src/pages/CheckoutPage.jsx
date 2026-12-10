@@ -1,9 +1,16 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useCart } from "../context/CartContext";
 import MaterialIcon from "../components/MaterialIcon";
 import { formatRupiah, parsePriceNumber } from "../lib/format";
 import { createOrder, saveRecentOrder } from "../services/orders";
+
+function generateRequestId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 const SHIPPING_PREFERENCES = [
   {
@@ -53,6 +60,18 @@ export default function CheckoutPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
+  const submittingRef = useRef(false);
+  const clientRequestIdRef = useRef(generateRequestId());
+
+  const cartSignature = items
+    .map((it) => `${it.id}:${it.qty}`)
+    .join("|")
+    .concat(`|${promoCode}`);
+
+  useEffect(() => {
+    // Buat request ID baru hanya jika isi keranjang atau promo berubah
+    clientRequestIdRef.current = generateRequestId();
+  }, [cartSignature]);
 
   const hasItems = items.length > 0;
   const selectedShipping =
@@ -69,6 +88,7 @@ export default function CheckoutPage() {
 
   const handleCreateOrder = async (e) => {
     e.preventDefault();
+    if (submittingRef.current || submitting) return;
     setSubmitError(null);
 
     if (!hasItems) {
@@ -88,9 +108,11 @@ export default function CheckoutPage() {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const payload = {
+        client_request_id: clientRequestIdRef.current,
         customer_name: customer.name.trim(),
         customer_phone: customer.phone.trim(),
         customer_email: customer.email.trim(),
@@ -113,6 +135,9 @@ export default function CheckoutPage() {
       };
 
       const created = await createOrder(payload);
+      if (!created?.order_number || !created?.access_token) {
+        throw new Error("Respons server tidak lengkap saat membuat pesanan.");
+      }
 
       saveRecentOrder({
         orderNumber: created.order_number,
@@ -123,17 +148,21 @@ export default function CheckoutPage() {
       });
 
       clearCart();
-      showToast(`Pesanan ${created.order_number} berhasil dikirim!`);
+      clientRequestIdRef.current = generateRequestId();
+      showToast(`Pesanan ${created.order_number} berhasil dibuat!`);
       navigate(
         `/order/${encodeURIComponent(created.order_number)}?token=${encodeURIComponent(
           created.access_token
         )}`
       );
     } catch (err) {
+      console.error("[Checkout] Gagal membuat pesanan:", err);
       setSubmitError(
-        err?.message || "Gagal membuat pesanan. Silakan coba lagi."
+        err?.message ||
+          "Pesanan belum dapat diproses saat ini. Silakan coba lagi beberapa saat."
       );
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

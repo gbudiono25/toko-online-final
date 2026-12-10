@@ -32,6 +32,11 @@ export function getSavedTokenForOrder(orderNumber) {
 
 function mapSchemaError(error, fallbackMessage) {
   const msg = String(error?.message || "");
+  if (msg.includes("gen_random_bytes")) {
+    return new Error(
+      "Sistem pemesanan sedang dalam perbaikan konfigurasi database. Silakan coba beberapa saat lagi atau hubungi admin toko."
+    );
+  }
   if (
     msg.includes("Rekening bank tujuan tidak valid") ||
     msg.includes("Could not find the function public.confirm_order_bill") ||
@@ -40,22 +45,38 @@ function mapSchemaError(error, fallbackMessage) {
     msg.includes("awaiting_store_confirmation")
   ) {
     return new Error(
-      "Skema/RPC Supabase belum diperbarui ke alur konfirmasi tagihan toko. Silakan jalankan file supabase-order-confirmation-flow.sql di Supabase SQL Editor terlebih dahulu."
+      "Sistem pemesanan belum sepenuhnya diperbarui di database. Silakan jalankan file migrasi SQL di Supabase SQL Editor terlebih dahulu."
     );
   }
-  return error instanceof Error ? error : new Error(msg || fallbackMessage);
+  if (
+    msg.includes("Keranjang belanja") ||
+    msg.includes("wajib diisi") ||
+    msg.includes("Akses ditolak") ||
+    msg.includes("Tagihan") ||
+    msg.includes("Batas waktu") ||
+    msg.includes("Pesanan")
+  ) {
+    return new Error(msg);
+  }
+  return new Error(fallbackMessage);
 }
 
 export async function createOrder(payload) {
   if (!isSupabaseConfigured || !supabase) {
-    throw new Error("Konfigurasi Supabase belum aktif.");
+    throw new Error("Layanan pemesanan belum terhubung ke server.");
   }
 
   const { data, error } = await supabase.rpc("create_order", {
     p_payload: payload,
   });
 
-  if (error) throw mapSchemaError(error, "Gagal membuat pesanan.");
+  if (error) {
+    console.error("[ProMarket] create_order RPC gagal:", error);
+    throw mapSchemaError(
+      error,
+      "Pesanan belum dapat diproses saat ini. Silakan coba lagi beberapa saat."
+    );
+  }
   return data;
 }
 

@@ -171,8 +171,8 @@ export function getEffectivePaymentStatusKey(
   confirmations = [],
   now = new Date()
 ) {
-  if (!order) return "not_ready";
-  if (!isBillConfirmed(order)) return "not_ready";
+  if (!order) return "unpaid";
+  if (!isBillConfirmed(order)) return order.payment_status || "unpaid";
   if (isPaymentOverdue(order, confirmations, now)) return "overdue";
   return order.payment_status || "unpaid";
 }

@@ -262,7 +262,7 @@ create or replace function public.create_order(p_payload jsonb)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   v_bank record;
@@ -347,8 +347,8 @@ begin
   end if;
 
   v_total := greatest(0, v_subtotal + v_shipping_cost + v_service_fee - v_discount);
-  v_order_number := 'PM-' || to_char(now(), 'YYYYMMDD') || '-' || upper(substr(encode(gen_random_bytes(3), 'hex'), 1, 6));
-  v_access_token := encode(gen_random_bytes(16), 'hex');
+  v_order_number := 'PM-' || to_char(now() at time zone 'Asia/Jakarta', 'YYYYMMDD') || '-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6));
+  v_access_token := replace(gen_random_uuid()::text, '-', '');
   v_due_at := now() + make_interval(hours => v_deadline_hours);
 
   insert into public.orders (

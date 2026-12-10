@@ -285,7 +285,7 @@ export default function OrderPaymentPage() {
     ORDER_STATUS_META[order.order_status] ||
     ORDER_STATUS_META.awaiting_store_confirmation;
   const paymentMeta =
-    PAYMENT_STATUS_META[effectivePaymentKey] || PAYMENT_STATUS_META.not_ready;
+    PAYMENT_STATUS_META[effectivePaymentKey] || PAYMENT_STATUS_META.unpaid;
 
   const latestRejected = confirmations.find(
     (c) => c.verification_status === "rejected"
@@ -929,13 +929,26 @@ export default function OrderPaymentPage() {
                 <>
                   <div className="flex justify-between text-on-surface-variant">
                     <span>Ongkos Kirim ({order.shipping_method})</span>
-                    <span className="italic text-amber-800">
-                      Menunggu konfirmasi toko
+                    <span className="font-medium text-amber-800">
+                      Rp 0 — menunggu konfirmasi toko
                     </span>
                   </div>
                   <hr className="border-outline-variant" />
+                  <div className="flex items-center justify-between gap-sm pt-xs">
+                    <div>
+                      <span className="font-bold text-primary text-base block">
+                        Total Sementara
+                      </span>
+                      <span className="text-xs text-on-surface-variant">
+                        belum termasuk ongkos kirim final
+                      </span>
+                    </div>
+                    <span className="font-bold text-primary text-xl">
+                      {formatRupiah(order.total_amount)}
+                    </span>
+                  </div>
                   <p className="text-xs text-on-surface-variant bg-surface-container-low rounded-lg p-sm">
-                    Tagihan final (termasuk ongkos kirim) akan muncul di sini setelah toko menyelesaikan pengecekan ketersediaan barang.
+                    Toko akan memeriksa ketersediaan stok dan menetapkan ongkos kirim serta tagihan final. Anda <strong>belum perlu melakukan transfer atau mengunggah bukti pembayaran</strong> sebelum tagihan final dikonfirmasi.
                   </p>
                 </>
               )}
@@ -954,6 +967,9 @@ export default function OrderPaymentPage() {
             <p className="text-on-surface-variant">
               {order.shipping_address}, {order.shipping_city}
               {order.shipping_postal_code ? ` ${order.shipping_postal_code}` : ""}
+            </p>
+            <p className="text-xs text-primary pt-1">
+              Metode Pengiriman: <strong>{order.shipping_method || "-"}</strong>
             </p>
             {order.shipping_notes && (
               <p className="text-xs text-on-surface-variant italic">
