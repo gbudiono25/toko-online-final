@@ -68,15 +68,15 @@ export const ORDER_STATUS_META = {
     className: "bg-blue-100 text-blue-800 border border-blue-200",
   },
   paid: {
-    label: "Pembayaran Lunas",
+    label: "Lunas",
     className: "bg-emerald-100 text-emerald-800 border border-emerald-200",
   },
   processing: {
-    label: "Sedang Diproses",
+    label: "Diproses",
     className: "bg-indigo-100 text-indigo-800 border border-indigo-200",
   },
   shipped: {
-    label: "Dalam Pengiriman",
+    label: "Dikirim",
     className: "bg-purple-100 text-purple-800 border border-purple-200",
   },
   completed: {
@@ -91,8 +91,8 @@ export const ORDER_STATUS_META = {
 
 export const PAYMENT_STATUS_META = {
   not_ready: {
-    label: "Menunggu Tagihan Final",
-    className: "bg-slate-100 text-slate-700 border border-slate-300",
+    label: "Belum Dibayar",
+    className: "bg-amber-100 text-amber-800 border border-amber-200",
   },
   unpaid: {
     label: "Belum Dibayar",
@@ -103,22 +103,22 @@ export const PAYMENT_STATUS_META = {
     className: "bg-red-100 text-red-800 border border-red-200",
   },
   waiting_verification: {
-    label: "Menunggu Verifikasi Admin",
+    label: "Menunggu Verifikasi",
     className: "bg-blue-100 text-blue-800 border border-blue-200",
   },
   verified: {
-    label: "Terverifikasi",
+    label: "Disetujui / Lunas",
     className: "bg-emerald-100 text-emerald-800 border border-emerald-200",
   },
   rejected: {
-    label: "Bukti Ditolak",
+    label: "Ditolak",
     className: "bg-red-100 text-red-800 border border-red-200",
   },
 };
 
 export const VERIFICATION_STATUS_META = {
   pending: {
-    label: "Menunggu Verifikasi Admin",
+    label: "Menunggu Verifikasi",
     className: "bg-blue-100 text-blue-800 border border-blue-200",
   },
   approved: {

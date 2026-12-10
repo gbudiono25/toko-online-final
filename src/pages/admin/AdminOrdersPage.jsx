@@ -4,9 +4,16 @@ import {
   fetchAdminOrders,
   confirmAdminOrderBill,
   extendAdminPaymentDeadline,
-  updateAdminOrderStatus,
+  updateAdminOrderFulfillment,
+  releaseExpiredStockReservations,
 } from "../../services/orders";
 import { fetchStoreSettings } from "../../services/storeSettings";
+import {
+  triggerOrderEmail,
+  retryOrderEmail,
+  fetchOrderEmailLogs,
+  broadcastOrderUpdate,
+} from "../../services/emailNotifications";
 import {
   formatRupiah,
   formatDateTime,
@@ -24,16 +31,37 @@ import {
   getEffectivePaymentStatusKey,
 } from "../../lib/orderStatus";
 
+const SHIPPING_PRESETS = [
+  "Reguler (J&T / JNE / SiCepat)",
+  "Ekspres / Next Day",
+  "Kurir Instan / Same Day",
+  "Kargo (barang besar/berat)",
+  "Mobil Toko",
+  "Lainnya",
+];
+
 const ORDER_STATUS_OPTIONS = [
   { value: "awaiting_store_confirmation", label: "Perlu Konfirmasi Toko" },
   { value: "pending_payment", label: "Menunggu Pembayaran" },
-  { value: "waiting_verification", label: "Menunggu Verifikasi Admin" },
-  { value: "paid", label: "Pembayaran Lunas" },
-  { value: "processing", label: "Sedang Diproses" },
-  { value: "shipped", label: "Dalam Pengiriman" },
+  { value: "waiting_verification", label: "Menunggu Verifikasi" },
+  { value: "processing", label: "Diproses" },
+  { value: "shipped", label: "Dikirim" },
   { value: "completed", label: "Selesai" },
   { value: "cancelled", label: "Dibatalkan" },
 ];
+
+const FULFILLMENT_STATUS_OPTIONS = [
+  { value: "processing", label: "Diproses" },
+  { value: "shipped", label: "Dikirim" },
+  { value: "completed", label: "Selesai" },
+  { value: "cancelled", label: "Dibatalkan" },
+];
+
+const EMAIL_STATUS_BADGE = {
+  sent: "bg-emerald-100 text-emerald-800 border border-emerald-200",
+  pending: "bg-blue-100 text-blue-800 border border-blue-200",
+  failed: "bg-red-100 text-red-800 border border-red-200",
+};
 
 function getAdminOrderStatusMeta(status) {
   if (status === "awaiting_store_confirmation") {
@@ -47,31 +75,56 @@ function getAdminOrderStatusMeta(status) {
   );
 }
 
+function resolveShippingSelect(rawMethod) {
+  const value = String(rawMethod || "").trim();
+  const matched = SHIPPING_PRESETS.find(
+    (preset) => preset !== "Lainnya" && preset.toLowerCase() === value.toLowerCase()
+  );
+  if (matched) return { select: matched, custom: "" };
+  if (value.toLowerCase().includes("mobil toko")) {
+    return { select: "Mobil Toko", custom: "" };
+  }
+  if (!value) return { select: SHIPPING_PRESETS[0], custom: "" };
+  return { select: "Lainnya", custom: value };
+}
+
 export default function AdminOrdersPage() {
   const [orders, setOrders] = useState([]);
   const [defaultServiceFee, setDefaultServiceFee] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [maintenanceMsg, setMaintenanceMsg] = useState(null);
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState("all");
   const [search, setSearch] = useState("");
 
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [emailLogs, setEmailLogs] = useState([]);
+  const [retryingLogId, setRetryingLogId] = useState(null);
 
-  // State Konfirmasi Tagihan Final
-  const [billShippingMethod, setBillShippingMethod] = useState("");
+  // State Konfirmasi Pesanan & Tagihan Final
+  const [shippingSelect, setShippingSelect] = useState(SHIPPING_PRESETS[0]);
+  const [shippingCustom, setShippingCustom] = useState("");
   const [billShippingCost, setBillShippingCost] = useState("0");
   const [billServiceFee, setBillServiceFee] = useState("0");
   const [billAdminNote, setBillAdminNote] = useState("");
+  const [billTrackingNumber, setBillTrackingNumber] = useState("");
+  const [vehicleInfo, setVehicleInfo] = useState("");
+  const [scheduleNote, setScheduleNote] = useState("");
+  const [showRevisionForm, setShowRevisionForm] = useState(false);
+  const [revisionReason, setRevisionReason] = useState("");
   const [confirmingBill, setConfirmingBill] = useState(false);
   const [billMsg, setBillMsg] = useState(null);
+
   const [extendingDeadline, setExtendingDeadline] = useState(false);
   const [extendMsg, setExtendMsg] = useState(null);
 
-  // State Update Status Pesanan & Resi (terpisah dari Status Pembayaran)
-  const [nextStatus, setNextStatus] = useState("");
-  const [trackingNumber, setTrackingNumber] = useState("");
+  // State Pengiriman Pesanan (Section G)
+  const [fulfillmentStatus, setFulfillmentStatus] = useState("processing");
+  const [fulfillmentResi, setFulfillmentResi] = useState("");
+  const [fulfillmentVehicle, setFulfillmentVehicle] = useState("");
+  const [fulfillmentSchedule, setFulfillmentSchedule] = useState("");
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [statusMsg, setStatusMsg] = useState(null);
 
@@ -102,21 +155,53 @@ export default function AdminOrdersPage() {
     loadOrders();
   }, [loadOrders]);
 
+  const loadEmailLogsForOrder = useCallback(async (orderId) => {
+    if (!orderId) return;
+    const logs = await fetchOrderEmailLogs(orderId);
+    setEmailLogs(logs);
+  }, []);
+
   const openDetail = (order) => {
     setSelectedOrder(order);
-    setBillShippingMethod(order.shipping_method || "");
+    const resolvedShip = resolveShippingSelect(order.shipping_method);
+    setShippingSelect(resolvedShip.select);
+    setShippingCustom(resolvedShip.custom);
     setBillShippingCost(String(Number(order.shipping_cost) || 0));
     const initialServiceFee = isBillConfirmed(order)
       ? Number(order.service_fee) || 0
       : Number(order.service_fee) || defaultServiceFee;
     setBillServiceFee(String(initialServiceFee));
-    setBillAdminNote("");
+    setBillAdminNote(order.bill_admin_note || "");
+    setBillTrackingNumber(order.tracking_number || "");
+    setVehicleInfo(order.delivery_vehicle_info || "");
+    setScheduleNote(order.delivery_schedule_note || "");
+    setShowRevisionForm(false);
+    setRevisionReason("");
     setBillMsg(null);
     setExtendMsg(null);
 
-    setNextStatus(order.order_status);
-    setTrackingNumber(order.tracking_number || "");
+    setFulfillmentStatus(
+      FULFILLMENT_STATUS_OPTIONS.some((o) => o.value === order.order_status)
+        ? order.order_status
+        : "processing"
+    );
+    setFulfillmentResi(order.tracking_number || "");
+    setFulfillmentVehicle(order.delivery_vehicle_info || "");
+    setFulfillmentSchedule(order.delivery_schedule_note || "");
     setStatusMsg(null);
+    setEmailLogs([]);
+    loadEmailLogsForOrder(order.id);
+  };
+
+  const handleReleaseExpired = async () => {
+    setMaintenanceMsg(null);
+    const released = await releaseExpiredStockReservations();
+    setMaintenanceMsg(
+      released > 0
+        ? `Berhasil melepaskan reservasi stok dari ${released} pesanan kedaluwarsa.`
+        : "Tidak ada reservasi stok kedaluwarsa yang perlu dilepaskan."
+    );
+    loadOrders();
   };
 
   const handleConfirmBill = async (e) => {
@@ -126,16 +211,31 @@ export default function AdminOrdersPage() {
     if (!canAdminEditBill(selectedOrder, selectedOrder.payment_confirmations)) {
       setBillMsg({
         type: "error",
-        text: "Tagihan tidak dapat diubah karena bukti pembayaran sudah dikirim atau pembayaran telah diverifikasi.",
+        text: "Tagihan terkunci karena bukti pembayaran sudah dikirim atau pembayaran telah diverifikasi.",
       });
       return;
     }
 
-    if (isBillConfirmed(selectedOrder)) {
-      const ok = window.confirm(
-        "Tagihan final pesanan ini sudah pernah dikonfirmasi. Mengonfirmasi ulang akan memperbarui nilai tagihan final dan mengatur ulang batas pembayaran menjadi H+2 pkl. 23:59 WIB. Lanjutkan?"
-      );
-      if (!ok) return;
+    const alreadyConfirmed = isBillConfirmed(selectedOrder);
+    if (alreadyConfirmed && !revisionReason.trim()) {
+      setBillMsg({
+        type: "error",
+        text: "Alasan koreksi tagihan wajib diisi agar perubahan tercatat dan diinformasikan kepada pelanggan.",
+      });
+      return;
+    }
+
+    const resolvedShippingMethod =
+      shippingSelect === "Lainnya"
+        ? shippingCustom.trim()
+        : shippingSelect;
+
+    if (!resolvedShippingMethod) {
+      setBillMsg({
+        type: "error",
+        text: "Isi nama ekspedisi/pengiriman terlebih dahulu.",
+      });
+      return;
     }
 
     setConfirmingBill(true);
@@ -143,32 +243,53 @@ export default function AdminOrdersPage() {
     try {
       const updated = await confirmAdminOrderBill(selectedOrder.id, {
         shipping_cost: Number(billShippingCost) || 0,
-        shipping_method: billShippingMethod,
+        shipping_method: resolvedShippingMethod,
         service_fee: Number(billServiceFee) || 0,
         admin_note: billAdminNote,
+        tracking_number: billTrackingNumber,
+        delivery_vehicle_info:
+          shippingSelect === "Mobil Toko" ? vehicleInfo : "",
+        delivery_schedule_note:
+          shippingSelect === "Mobil Toko" ? scheduleNote : "",
+        revision_reason: alreadyConfirmed ? revisionReason.trim() : null,
       });
 
-      const merged = {
-        ...selectedOrder,
-        ...updated,
-      };
+      const merged = { ...selectedOrder, ...updated };
       setSelectedOrder(merged);
-      setNextStatus(merged.order_status);
+      setShowRevisionForm(false);
+      setRevisionReason("");
       setOrders((prev) =>
         prev.map((o) => (o.id === merged.id ? merged : o))
       );
+
+      // 1. Broadcast real-time ke halaman pelanggan yang sedang terbuka
+      broadcastOrderUpdate(merged.order_number, "bill_confirmed");
+
+      // 2. Kirim email tagihan final ke pelanggan & notifikasi admin (non-blocking terhadap DB)
+      const emailRes = await triggerOrderEmail({
+        orderId: merged.id,
+        orderNumber: merged.order_number,
+        eventType: "bill_confirmed",
+        eventRef: merged.bill_confirmed_at || new Date().toISOString(),
+      });
+      await loadEmailLogsForOrder(merged.id);
+
+      const emailSummary = emailRes.delivered
+        ? "Email tagihan final berhasil dikirim."
+        : `Catatan email: ${emailRes.warning || "belum terkirim (cek log email di bawah untuk kirim ulang)."}`;
+
       setBillMsg({
         type: "success",
-        text: `Tagihan final ${formatRupiah(
+        text: `Pesanan & tagihan final ${formatRupiah(
           merged.total_amount
-        )} dikonfirmasi. Batas pembayaran ditetapkan hingga ${formatDateTimeWIB(
+        )} berhasil dikonfirmasi (stok ditahan, batas bayar ${formatDateTimeWIB(
           merged.payment_due_at
-        )}.`,
+        )}). ${emailSummary}`,
       });
     } catch (err) {
       setBillMsg({
         type: "error",
-        text: err?.message || "Gagal mengonfirmasi tagihan final.",
+        text: err?.message || "Gagal mengonfirmasi pesanan & tagihan final.",
       });
     } finally {
       setConfirmingBill(false);
@@ -178,7 +299,7 @@ export default function AdminOrdersPage() {
   const handleExtendDeadline = async () => {
     if (!selectedOrder) return;
     const ok = window.confirm(
-      "Perpanjang batas pembayaran pesanan ini hingga H+2 pkl. 23:59 WIB tanpa mengubah nilai tagihan?"
+      "Perpanjang batas pembayaran pesanan ini menjadi H+2 pkl. 23:59 WIB tanpa mengubah nilai tagihan?"
     );
     if (!ok) return;
 
@@ -188,17 +309,15 @@ export default function AdminOrdersPage() {
       const updated = await extendAdminPaymentDeadline(selectedOrder.id, {
         admin_note: billAdminNote || "Batas pembayaran diperpanjang oleh admin",
       });
-      const merged = {
-        ...selectedOrder,
-        ...updated,
-      };
+      const merged = { ...selectedOrder, ...updated };
       setSelectedOrder(merged);
       setOrders((prev) =>
         prev.map((o) => (o.id === merged.id ? merged : o))
       );
+      broadcastOrderUpdate(merged.order_number, "deadline_extended");
       setExtendMsg({
         type: "success",
-        text: `Batas pembayaran berhasil diperpanjang hingga ${formatDateTimeWIB(
+        text: `Batas pembayaran diperpanjang hingga ${formatDateTimeWIB(
           merged.payment_due_at
         )}.`,
       });
@@ -212,28 +331,67 @@ export default function AdminOrdersPage() {
     }
   };
 
-  const handleSaveOrderStatus = async (e) => {
+  const handleSaveFulfillment = async (e) => {
     e.preventDefault();
     if (!selectedOrder) return;
     setUpdatingStatus(true);
     setStatusMsg(null);
     try {
-      const updated = await updateAdminOrderStatus(selectedOrder.id, {
-        order_status: nextStatus,
-        tracking_number: trackingNumber,
+      const updated = await updateAdminOrderFulfillment(selectedOrder.id, {
+        order_status: fulfillmentStatus,
+        tracking_number: fulfillmentResi,
+        delivery_vehicle_info: fulfillmentVehicle,
+        delivery_schedule_note: fulfillmentSchedule,
       });
-      setSelectedOrder(updated);
+      const merged = { ...selectedOrder, ...updated };
+      setSelectedOrder(merged);
       setOrders((prev) =>
-        prev.map((o) => (o.id === updated.id ? updated : o))
+        prev.map((o) => (o.id === merged.id ? merged : o))
       );
-      setStatusMsg({ type: "success", text: "Status pesanan diperbarui." });
+
+      broadcastOrderUpdate(merged.order_number, `status_${fulfillmentStatus}`);
+
+      let emailNote = "";
+      if (fulfillmentStatus === "shipped" || fulfillmentStatus === "completed") {
+        const ev =
+          fulfillmentStatus === "shipped" ? "order_shipped" : "order_completed";
+        const emailRes = await triggerOrderEmail({
+          orderId: merged.id,
+          orderNumber: merged.order_number,
+          eventType: ev,
+          eventRef: `${ev}-${merged.updated_at || Date.now()}`,
+        });
+        await loadEmailLogsForOrder(merged.id);
+        emailNote = emailRes.delivered
+          ? " Email status pengiriman terkirim."
+          : ` (${emailRes.warning || "Email belum terkirim."})`;
+      }
+
+      setStatusMsg({
+        type: "success",
+        text: `Status pesanan diperbarui.${emailNote}`,
+      });
     } catch (err) {
       setStatusMsg({
         type: "error",
-        text: err?.message || "Gagal memperbarui status pesanan.",
+        text: err?.message || "Gagal memperbarui status pengiriman.",
       });
     } finally {
       setUpdatingStatus(false);
+    }
+  };
+
+  const handleRetryEmail = async (logId) => {
+    setRetryingLogId(logId);
+    try {
+      await retryOrderEmail(logId);
+      if (selectedOrder?.id) {
+        await loadEmailLogsForOrder(selectedOrder.id);
+      }
+    } catch (err) {
+      console.error("[Email Retry] Gagal:", err);
+    } finally {
+      setRetryingLogId(null);
     }
   };
 
@@ -272,18 +430,34 @@ export default function AdminOrdersPage() {
             Manajemen Pesanan
           </h2>
           <p className="text-body-sm text-on-surface-variant">
-            Periksa pesanan masuk, tetapkan ongkos kirim &amp; konfirmasi tagihan final (batas bayar H+2 pkl. 23:59 WIB), serta kelola status pengiriman.
+            Periksa stok pesanan masuk, tetapkan ongkos kirim (termasuk Mobil Toko), konfirmasi tagihan final, dan kelola pengiriman.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadOrders}
-          className="inline-flex items-center gap-xs bg-white border border-outline-variant hover:border-secondary px-sm py-xs rounded-lg text-xs font-bold text-primary transition-colors"
-        >
-          <MaterialIcon name="refresh" className="text-[16px]" />
-          Muat Ulang
-        </button>
+        <div className="flex flex-wrap gap-xs">
+          <button
+            type="button"
+            onClick={handleReleaseExpired}
+            className="inline-flex items-center gap-xs bg-white border border-outline-variant hover:border-amber-500 px-sm py-xs rounded-lg text-xs font-bold text-on-surface-variant hover:text-amber-800 transition-colors"
+          >
+            <MaterialIcon name="inventory_2" className="text-[16px]" />
+            Lepas Reservasi Kedaluwarsa
+          </button>
+          <button
+            type="button"
+            onClick={loadOrders}
+            className="inline-flex items-center gap-xs bg-white border border-outline-variant hover:border-secondary px-sm py-xs rounded-lg text-xs font-bold text-primary transition-colors"
+          >
+            <MaterialIcon name="refresh" className="text-[16px]" />
+            Muat Ulang
+          </button>
+        </div>
       </header>
+
+      {maintenanceMsg && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 px-sm py-xs text-xs text-blue-900">
+          {maintenanceMsg}
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-md">
@@ -305,7 +479,7 @@ export default function AdminOrdersPage() {
         </div>
         <div className="bg-white rounded-xl border border-outline-variant p-md shadow-sm">
           <p className="text-xs font-semibold text-on-surface-variant">
-            Menunggu Verifikasi Bukti
+            Menunggu Verifikasi
           </p>
           <p className="font-headline-sm text-2xl font-bold text-secondary mt-1">
             {waitingVerifCount}
@@ -332,7 +506,7 @@ export default function AdminOrdersPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nomor pesanan, nama, atau no. HP..."
+            placeholder="Cari nomor pesanan, nama, no. WA, atau email..."
             className="w-full border border-outline-variant rounded-lg pl-9 pr-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
           />
         </div>
@@ -356,8 +530,8 @@ export default function AdminOrdersPage() {
           <option value="all">Semua Status Pembayaran</option>
           <option value="unpaid">Belum Dibayar</option>
           <option value="waiting_verification">Menunggu Verifikasi</option>
-          <option value="verified">Terverifikasi</option>
-          <option value="rejected">Bukti Ditolak</option>
+          <option value="verified">Disetujui / Lunas</option>
+          <option value="rejected">Ditolak</option>
         </select>
       </div>
 
@@ -367,25 +541,28 @@ export default function AdminOrdersPage() {
         </div>
       )}
 
-      {/* Orders Table */}
+      {/* Orders Table — 9 Kolom Lengkap Sesuai Bagian C */}
       <div className="bg-white rounded-xl border border-outline-variant shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-body-sm border-collapse">
             <thead>
-              <tr className="bg-surface-container-low border-b border-outline-variant text-xs text-on-surface-variant uppercase">
-                <th className="py-sm px-md">Pesanan</th>
-                <th className="py-sm px-sm">Pelanggan</th>
-                <th className="py-sm px-sm">Tagihan</th>
+              <tr className="bg-surface-container-low border-b border-outline-variant text-[11px] text-on-surface-variant uppercase">
+                <th className="py-sm px-sm">No. Pesanan &amp; Tanggal</th>
+                <th className="py-sm px-sm">Nama Pelanggan</th>
+                <th className="py-sm px-sm">No. WhatsApp</th>
+                <th className="py-sm px-sm text-right">Subtotal</th>
+                <th className="py-sm px-sm text-right">Ongkos Kirim</th>
+                <th className="py-sm px-sm text-right">Total Tagihan</th>
                 <th className="py-sm px-sm">Status Pesanan</th>
                 <th className="py-sm px-sm">Status Pembayaran</th>
-                <th className="py-sm px-md text-right">Aksi</th>
+                <th className="py-sm px-sm text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/60">
               {loading ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={9}
                     className="py-lg text-center text-on-surface-variant"
                   >
                     Memuat data pesanan...
@@ -394,7 +571,7 @@ export default function AdminOrdersPage() {
               ) : orders.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={9}
                     className="py-lg text-center text-on-surface-variant"
                   >
                     Belum ada pesanan yang sesuai filter.
@@ -403,10 +580,6 @@ export default function AdminOrdersPage() {
               ) : (
                 orders.map((order) => {
                   const billOk = isBillConfirmed(order);
-                  const overdue = isPaymentOverdue(
-                    order,
-                    order.payment_confirmations || []
-                  );
                   const oMeta = getAdminOrderStatusMeta(order.order_status);
                   const pKey = getEffectivePaymentStatusKey(
                     order,
@@ -420,7 +593,7 @@ export default function AdminOrdersPage() {
                       key={order.id}
                       className="hover:bg-surface-container-low/40"
                     >
-                      <td className="py-sm px-md">
+                      <td className="py-sm px-sm whitespace-nowrap">
                         <p className="font-mono font-bold text-primary text-xs">
                           {order.order_number}
                         </p>
@@ -428,57 +601,52 @@ export default function AdminOrdersPage() {
                           {formatDateTime(order.created_at)}
                         </p>
                       </td>
-                      <td className="py-sm px-sm">
-                        <p className="font-semibold text-primary">
-                          {order.customer_name}
-                        </p>
-                        <p className="text-xs text-on-surface-variant">
-                          {order.customer_phone}
-                        </p>
+                      <td className="py-sm px-sm font-semibold text-primary">
+                        {order.customer_name}
                       </td>
-                      <td className="py-sm px-sm">
+                      <td className="py-sm px-sm text-xs text-on-surface-variant whitespace-nowrap">
+                        {order.customer_phone}
+                      </td>
+                      <td className="py-sm px-sm text-right whitespace-nowrap text-xs">
+                        {formatRupiah(order.subtotal)}
+                      </td>
+                      <td className="py-sm px-sm text-right whitespace-nowrap text-xs">
                         {billOk ? (
-                          <>
-                            <p className="font-bold text-secondary">
-                              {formatRupiah(order.total_amount)}
-                            </p>
-                            <p className="text-[11px] text-on-surface-variant">
-                              Ongkir: {formatRupiah(order.shipping_cost)}
-                              {overdue ? " • Lewat batas" : ""}
-                            </p>
-                          </>
+                          formatRupiah(order.shipping_cost)
                         ) : (
-                          <>
-                            <p className="font-semibold text-on-surface-variant">
-                              Subtotal {formatRupiah(order.subtotal)}
-                            </p>
-                            <p className="text-[11px] text-amber-700 font-medium">
-                              Ongkir belum ditetapkan
-                            </p>
-                          </>
+                          <span className="italic text-amber-700">
+                            Menunggu
+                          </span>
                         )}
+                      </td>
+                      <td className="py-sm px-sm text-right whitespace-nowrap font-bold text-secondary">
+                        {formatRupiah(order.total_amount)}
                       </td>
                       <td className="py-sm px-sm">
                         <span
-                          className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap ${oMeta.className}`}
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${oMeta.className}`}
                         >
                           {oMeta.label}
                         </span>
                       </td>
                       <td className="py-sm px-sm">
                         <span
-                          className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap ${pMeta.className}`}
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${pMeta.className}`}
                         >
                           {pMeta.label}
                         </span>
                       </td>
-                      <td className="py-sm px-md text-right">
+                      <td className="py-sm px-sm text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => openDetail(order)}
-                          className="bg-surface-container-low border border-outline-variant hover:border-secondary text-primary px-sm py-1 rounded-lg text-xs font-bold transition-colors"
+                          className={`px-sm py-1 rounded-lg text-xs font-bold transition-colors ${
+                            billOk
+                              ? "bg-surface-container-low border border-outline-variant hover:border-secondary text-primary"
+                              : "bg-secondary text-white hover:bg-secondary-container"
+                          }`}
                         >
-                          {billOk ? "Kelola" : "Konfirmasi Tagihan"}
+                          {billOk ? "Detail" : "Konfirmasi Tagihan"}
                         </button>
                       </td>
                     </tr>
@@ -490,22 +658,22 @@ export default function AdminOrdersPage() {
         </div>
       </div>
 
-      {/* Modal Detail & Konfirmasi Tagihan Final */}
+      {/* MODAL DETAIL PESANAN & KONFIRMASI TAGIHAN FINAL */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-sm">
-          <div className="bg-white rounded-2xl border border-outline-variant shadow-xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-md space-y-md">
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-sm">
+          <div className="bg-white rounded-2xl border border-outline-variant shadow-xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-md space-y-md">
             <div className="flex items-start justify-between gap-sm border-b border-outline-variant pb-sm">
               <div>
                 <h3 className="font-headline-sm text-lg text-primary font-bold">
                   Detail Pesanan {selectedOrder.order_number}
                 </h3>
                 <p className="text-xs text-on-surface-variant">
-                  Dibuat: {formatDateTime(selectedOrder.created_at)}
+                  Dibuat: {formatDateTimeWIB(selectedOrder.created_at)}
                   {selectedOrder.bill_confirmed_at && (
                     <>
                       {" "}
-                      • Tagihan Dikonfirmasi:{" "}
-                      {formatDateTime(selectedOrder.bill_confirmed_at)}
+                      • Tagihan Final Dikonfirmasi:{" "}
+                      {formatDateTimeWIB(selectedOrder.bill_confirmed_at)}
                     </>
                   )}
                 </p>
@@ -519,26 +687,26 @@ export default function AdminOrdersPage() {
               </button>
             </div>
 
-            {/* Info Pelanggan & Ringkasan Status Terpisah */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-md text-body-sm">
+            {/* Data Pelanggan & Status */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-md text-body-sm">
               <div className="space-y-1">
                 <p className="text-xs font-bold uppercase text-on-surface-variant">
-                  Pelanggan &amp; Alamat
+                  Data Pelanggan &amp; Alamat
                 </p>
                 <p className="font-bold text-primary">
                   {selectedOrder.customer_name}
                 </p>
-                <p>{selectedOrder.customer_phone}</p>
-                {selectedOrder.customer_email && (
-                  <p>{selectedOrder.customer_email}</p>
-                )}
-                <p className="text-on-surface-variant">
+                <p className="text-xs">WA: {selectedOrder.customer_phone}</p>
+                <p className="text-xs">
+                  Email: {selectedOrder.customer_email || "-"}
+                </p>
+                <p className="text-xs text-on-surface-variant">
                   {selectedOrder.shipping_address}, {selectedOrder.shipping_city}{" "}
                   {selectedOrder.shipping_postal_code || ""}
                 </p>
                 {selectedOrder.shipping_notes && (
                   <p className="text-xs italic text-on-surface-variant">
-                    Catatan: {selectedOrder.shipping_notes}
+                    Catatan pelanggan: {selectedOrder.shipping_notes}
                   </p>
                 )}
                 {normalizeWhatsAppNumber(selectedOrder.customer_phone) && (
@@ -546,7 +714,7 @@ export default function AdminOrdersPage() {
                     href={`https://wa.me/${normalizeWhatsAppNumber(
                       selectedOrder.customer_phone
                     )}?text=${encodeURIComponent(
-                      `Halo ${selectedOrder.customer_name}, informasi terkait pesanan ${selectedOrder.order_number}.`
+                      `Halo ${selectedOrder.customer_name}, kami dari ProMarket terkait pesanan ${selectedOrder.order_number}.`
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -560,10 +728,10 @@ export default function AdminOrdersPage() {
 
               <div className="space-y-1.5">
                 <p className="text-xs font-bold uppercase text-on-surface-variant">
-                  Status Terpisah
+                  Ringkasan Status &amp; Pengiriman
                 </p>
                 <p className="text-xs">
-                  Metode Pengiriman:{" "}
+                  Metode Pengiriman Dipilih:{" "}
                   <strong className="text-primary">
                     {selectedOrder.shipping_method || "-"}
                   </strong>
@@ -587,6 +755,14 @@ export default function AdminOrdersPage() {
                     ).label}
                   </strong>
                 </p>
+                {selectedOrder.stock_reserved_at &&
+                  !selectedOrder.stock_released_at && (
+                    <p className="text-[11px] font-semibold text-indigo-700">
+                      Stok ditahan sejak{" "}
+                      {formatDateTimeWIB(selectedOrder.stock_reserved_at)}
+                    </p>
+                  )}
+
                 {isBillConfirmed(selectedOrder) &&
                   selectedOrder.payment_due_at && (
                     <div className="space-y-1.5 pt-1">
@@ -613,10 +789,13 @@ export default function AdminOrdersPage() {
                               : "bg-white border border-secondary text-secondary hover:bg-secondary hover:text-white"
                           }`}
                         >
-                          <MaterialIcon name="more_time" className="text-[16px]" />
+                          <MaterialIcon
+                            name="more_time"
+                            className="text-[16px]"
+                          />
                           {extendingDeadline
                             ? "Memperpanjang..."
-                            : "Perpanjang Batas Pembayaran (H+2 pkl. 23:59 WIB)"}
+                            : "Perpanjang Batas Pembayaran"}
                         </button>
                       )}
                       {extendMsg && (
@@ -635,7 +814,7 @@ export default function AdminOrdersPage() {
               </div>
             </div>
 
-            {/* Daftar Item */}
+            {/* Daftar Produk */}
             <div className="border-t border-outline-variant pt-sm">
               <p className="text-xs font-bold uppercase text-on-surface-variant mb-xs">
                 Daftar Produk ({selectedOrder.order_items?.length || 0})
@@ -647,9 +826,10 @@ export default function AdminOrdersPage() {
                     className="py-xs flex justify-between gap-sm"
                   >
                     <span>
-                      {item.product_name}{" "}
+                      <strong>{item.product_name}</strong>{" "}
                       <span className="text-xs text-on-surface-variant">
-                        × {item.quantity}
+                        ({item.variant_name || "Default"}) • {item.quantity} ×{" "}
+                        {formatRupiah(item.unit_price)}
                       </span>
                     </span>
                     <span className="font-semibold">
@@ -660,23 +840,63 @@ export default function AdminOrdersPage() {
               </div>
             </div>
 
-            {/* Bagian 1: Penetapan Ongkos Kirim & Konfirmasi Tagihan Final */}
+            {/* BAGIAN 1: FORMULIR KONFIRMASI PESANAN & TAGIHAN FINAL */}
             <div className="border-t border-outline-variant pt-sm space-y-sm">
-              <div className="flex items-center justify-between gap-sm">
+              <div className="flex flex-wrap items-center justify-between gap-sm">
                 <p className="text-xs font-bold uppercase text-primary">
-                  1. Penetapan Ongkos Kirim &amp; Konfirmasi Tagihan Final
+                  1. Konfirmasi Pesanan &amp; Tagihan Final
                 </p>
-                {isBillConfirmed(selectedOrder) && (
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                    Tagihan Final Sudah Dikonfirmasi
-                  </span>
-                )}
+                {isBillConfirmed(selectedOrder) &&
+                  canAdminEditBill(
+                    selectedOrder,
+                    selectedOrder.payment_confirmations || []
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => setShowRevisionForm((v) => !v)}
+                      className="text-xs font-bold text-secondary hover:underline"
+                    >
+                      {showRevisionForm
+                        ? "Tutup Koreksi Tagihan"
+                        : "Koreksi Tagihan (Tercatat)"}
+                    </button>
+                  )}
               </div>
 
-              {canAdminEditBill(
+              {!canAdminEditBill(
                 selectedOrder,
                 selectedOrder.payment_confirmations || []
               ) ? (
+                <div className="rounded-lg border border-outline-variant bg-surface-container-low p-sm text-xs text-on-surface-variant space-y-1">
+                  <p className="font-semibold text-primary">
+                    Tagihan Final Terkunci —{" "}
+                    {formatRupiah(selectedOrder.total_amount)} (Subtotal{" "}
+                    {formatRupiah(selectedOrder.subtotal)} + Ongkir{" "}
+                    {formatRupiah(selectedOrder.shipping_cost)}
+                    {Number(selectedOrder.service_fee) > 0
+                      ? ` + Biaya Lain ${formatRupiah(selectedOrder.service_fee)}`
+                      : ""}
+                    )
+                  </p>
+                  <p>
+                    Nominal tagihan tidak dapat diubah diam-diam karena bukti pembayaran sudah dikirim pelanggan atau pembayaran telah disetujui.
+                  </p>
+                </div>
+              ) : isBillConfirmed(selectedOrder) && !showRevisionForm ? (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-sm text-xs text-emerald-900 space-y-1">
+                  <p className="font-bold">
+                    Tagihan Final Sudah Dikonfirmasi:{" "}
+                    {formatRupiah(selectedOrder.total_amount)}
+                  </p>
+                  <p>
+                    Pengiriman: <strong>{selectedOrder.shipping_method}</strong>{" "}
+                    (Ongkir {formatRupiah(selectedOrder.shipping_cost)}, Biaya
+                    Lain {formatRupiah(selectedOrder.service_fee)}). Jika perlu
+                    koreksi sebelum pelanggan mengunggah bukti, gunakan tombol{" "}
+                    <strong>Koreksi Tagihan (Tercatat)</strong> di kanan atas.
+                  </p>
+                </div>
+              ) : (
                 <form
                   onSubmit={handleConfirmBill}
                   className="rounded-xl bg-surface-container-low border border-outline-variant p-sm space-y-sm"
@@ -684,19 +904,25 @@ export default function AdminOrdersPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-sm">
                     <div>
                       <label className="block text-xs font-semibold text-primary mb-1">
-                        Ekspedisi / Pengiriman
+                        Ekspedisi / Pengiriman{" "}
+                        <span className="text-error">*</span>
                       </label>
-                      <input
-                        type="text"
-                        required
-                        value={billShippingMethod}
-                        onChange={(e) => setBillShippingMethod(e.target.value)}
+                      <select
+                        value={shippingSelect}
+                        onChange={(e) => setShippingSelect(e.target.value)}
                         className="w-full bg-white border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
-                      />
+                      >
+                        {SHIPPING_PRESETS.map((preset) => (
+                          <option key={preset} value={preset}>
+                            {preset}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-primary mb-1">
-                        Ongkos Kirim Final (Rp)
+                        Ongkos Kirim Final (Rp){" "}
+                        <span className="text-error">*</span>
                       </label>
                       <input
                         type="number"
@@ -709,7 +935,7 @@ export default function AdminOrdersPage() {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-primary mb-1">
-                        Biaya Layanan / Lain (Rp)
+                        Biaya Layanan / Lain (Rp, opsional)
                       </label>
                       <input
                         type="number"
@@ -721,32 +947,108 @@ export default function AdminOrdersPage() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-primary mb-1">
-                      Catatan Konfirmasi / Koreksi Tagihan (Opsional)
-                    </label>
-                    <input
-                      type="text"
-                      value={billAdminNote}
-                      onChange={(e) => setBillAdminNote(e.target.value)}
-                      placeholder="Contoh: Stok tersedia, tarif J&T Reguler ke Jakarta Selatan"
-                      className="w-full bg-white border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
-                    />
+                  {shippingSelect === "Lainnya" && (
+                    <div>
+                      <label className="block text-xs font-semibold text-primary mb-1">
+                        Nama Ekspedisi / Pengiriman Lainnya{" "}
+                        <span className="text-error">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={shippingCustom}
+                        onChange={(e) => setShippingCustom(e.target.value)}
+                        placeholder="Masukkan nama kurir / metode pengiriman"
+                        className="w-full bg-white border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
+                      />
+                    </div>
+                  )}
+
+                  {shippingSelect === "Mobil Toko" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm rounded-lg bg-white border border-secondary/30 p-sm">
+                      <div>
+                        <label className="block text-xs font-semibold text-primary mb-1">
+                          Keterangan Kendaraan / Pengiriman (Mobil Toko)
+                        </label>
+                        <input
+                          type="text"
+                          value={vehicleInfo}
+                          onChange={(e) => setVehicleInfo(e.target.value)}
+                          placeholder="Contoh: Mobil Box Toko — Driver Andi"
+                          className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-primary mb-1">
+                          Catatan Jadwal Pengiriman (Mobil Toko)
+                        </label>
+                        <input
+                          type="text"
+                          value={scheduleNote}
+                          onChange={(e) => setScheduleNote(e.target.value)}
+                          placeholder="Contoh: Kirim besok pukul 10:00–13:00 WIB"
+                          className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm">
+                    <div>
+                      <label className="block text-xs font-semibold text-primary mb-1">
+                        Catatan Konfirmasi untuk Pelanggan (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={billAdminNote}
+                        onChange={(e) => setBillAdminNote(e.target.value)}
+                        placeholder="Contoh: Stok tersedia, siap kirim setelah bayar"
+                        className="w-full bg-white border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-primary mb-1">
+                        Nomor Resi (Opsional — dapat diisi nanti)
+                      </label>
+                      <input
+                        type="text"
+                        value={billTrackingNumber}
+                        onChange={(e) => setBillTrackingNumber(e.target.value)}
+                        placeholder="Opsional"
+                        className="w-full bg-white border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
+                      />
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-sm pt-xs border-t border-outline-variant/60 text-body-sm">
-                    <div className="text-xs text-on-surface-variant">
-                      Subtotal {formatRupiah(selectedOrder.subtotal)}
+                  {isBillConfirmed(selectedOrder) && (
+                    <div>
+                      <label className="block text-xs font-semibold text-error mb-1">
+                        Alasan Koreksi Tagihan (Wajib dicatat){" "}
+                        <span className="text-error">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={revisionReason}
+                        onChange={(e) => setRevisionReason(e.target.value)}
+                        placeholder="Jelaskan alasan koreksi ongkir/biaya agar tercatat di audit log"
+                        className="w-full bg-white border border-red-300 rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-error"
+                      />
+                    </div>
+                  )}
+
+                  {/* Kalkulasi Real-time */}
+                  <div className="rounded-lg bg-white border border-outline-variant p-sm flex flex-wrap items-center justify-between gap-sm text-xs">
+                    <div className="text-on-surface-variant">
+                      Subtotal {formatRupiah(selectedOrder.subtotal)} + Ongkir{" "}
+                      {formatRupiah(billShippingCost)} + Biaya Lain{" "}
+                      {formatRupiah(billServiceFee)}
                       {Number(selectedOrder.discount_amount) > 0
                         ? ` - Diskon ${formatRupiah(selectedOrder.discount_amount)}`
-                        : ""}{" "}
-                      + Ongkir {formatRupiah(billShippingCost)}
-                      {Number(billServiceFee) > 0
-                        ? ` + Biaya Lain ${formatRupiah(billServiceFee)}`
                         : ""}
                     </div>
                     <div className="font-bold text-secondary text-base">
-                      Total Final: {formatRupiah(previewFinalTotal)}
+                      Total Tagihan Final: {formatRupiah(previewFinalTotal)}
                     </div>
                   </div>
 
@@ -768,50 +1070,56 @@ export default function AdminOrdersPage() {
                       disabled={confirmingBill}
                       className="bg-secondary text-white px-md py-xs rounded-lg text-xs font-bold hover:bg-secondary-container disabled:opacity-50 inline-flex items-center gap-1"
                     >
-                      <MaterialIcon name="check_circle" className="text-[16px]" />
+                      <MaterialIcon
+                        name="check_circle"
+                        className="text-[16px]"
+                      />
                       {confirmingBill
-                        ? "Mengonfirmasi..."
+                        ? "Memproses..."
                         : isBillConfirmed(selectedOrder)
-                          ? "Perbarui & Konfirmasi Ulang Tagihan Final"
-                          : "Konfirmasi Tagihan Final (Batas Bayar H+2 pkl. 23:59 WIB)"}
+                          ? "SIMPAN KOREKSI & KONFIRMASI TAGIHAN FINAL"
+                          : "KONFIRMASI PESANAN & TAGIHAN FINAL"}
                     </button>
                   </div>
                 </form>
-              ) : (
-                <div className="rounded-lg border border-outline-variant bg-surface-container-low p-sm text-xs text-on-surface-variant space-y-1">
-                  <p className="font-semibold text-primary">
-                    Tagihan final terkunci ({formatRupiah(selectedOrder.total_amount)})
-                  </p>
-                  <p>
-                    Tagihan tidak dapat diubah secara diam-diam karena bukti pembayaran sudah dikirim pelanggan atau pembayaran telah disetujui/pesanan selesai.
-                  </p>
-                </div>
               )}
+
+              {/* Riwayat Koreksi Tagihan bila ada */}
+              {Array.isArray(selectedOrder.order_bill_revisions) &&
+                selectedOrder.order_bill_revisions.length > 0 && (
+                  <div className="rounded-lg border border-outline-variant p-xs text-xs space-y-1">
+                    <p className="font-bold text-primary">
+                      Riwayat Koreksi Tagihan ({selectedOrder.order_bill_revisions.length})
+                    </p>
+                    {selectedOrder.order_bill_revisions.map((rev) => (
+                      <p key={rev.id} className="text-on-surface-variant">
+                        {formatDateTimeWIB(rev.created_at)}: {formatRupiah(rev.previous_total)} →{" "}
+                        <strong>{formatRupiah(rev.new_total)}</strong> ({rev.reason})
+                      </p>
+                    ))}
+                  </div>
+                )}
             </div>
 
-            {/* Bagian 2: Update Status Pesanan & Resi */}
+            {/* BAGIAN 2: PENGIRIMAN PESANAN (SETELAH PEMBAYARAN DISETUJUI ATAU PEMBATALAN) */}
             <form
-              onSubmit={handleSaveOrderStatus}
+              onSubmit={handleSaveFulfillment}
               className="border-t border-outline-variant pt-sm space-y-sm"
             >
               <p className="text-xs font-bold uppercase text-primary">
-                2. Perbarui Status Pesanan &amp; Pengiriman
-              </p>
-              <p className="text-[11px] text-on-surface-variant">
-                Status pembayaran diverifikasi secara terpisah melalui menu{" "}
-                <strong>Verifikasi Pembayaran</strong>.
+                2. Pengiriman &amp; Status Pesanan (Terpisah dari Verifikasi Pembayaran)
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm">
                 <div>
                   <label className="block text-xs font-semibold text-primary mb-1">
-                    Status Pesanan
+                    Status Pengiriman / Pesanan
                   </label>
                   <select
-                    value={nextStatus}
-                    onChange={(e) => setNextStatus(e.target.value)}
+                    value={fulfillmentStatus}
+                    onChange={(e) => setFulfillmentStatus(e.target.value)}
                     className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm bg-white outline-none focus:ring-2 focus:ring-secondary"
                   >
-                    {ORDER_STATUS_OPTIONS.map((opt) => (
+                    {FULFILLMENT_STATUS_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>
@@ -820,13 +1128,37 @@ export default function AdminOrdersPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-primary mb-1">
-                    Nomor Resi (Opsional)
+                    Nomor Resi Ekspedisi (Opsional)
                   </label>
                   <input
                     type="text"
-                    value={trackingNumber}
-                    onChange={(e) => setTrackingNumber(e.target.value)}
-                    placeholder="Masukkan nomor resi ekspedisi"
+                    value={fulfillmentResi}
+                    onChange={(e) => setFulfillmentResi(e.target.value)}
+                    placeholder="Nomor resi pengiriman"
+                    className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-primary mb-1">
+                    Keterangan Mobil Toko (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={fulfillmentVehicle}
+                    onChange={(e) => setFulfillmentVehicle(e.target.value)}
+                    placeholder="Plat / nama driver armada toko"
+                    className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-primary mb-1">
+                    Jadwal Pengiriman (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={fulfillmentSchedule}
+                    onChange={(e) => setFulfillmentSchedule(e.target.value)}
+                    placeholder="Estimasi tiba / jadwal antar"
                     className="w-full border border-outline-variant rounded-lg px-sm py-xs text-body-sm outline-none focus:ring-2 focus:ring-secondary"
                   />
                 </div>
@@ -857,10 +1189,62 @@ export default function AdminOrdersPage() {
                   disabled={updatingStatus}
                   className="bg-primary text-white px-md py-xs rounded-lg text-xs font-bold hover:bg-primary-container disabled:opacity-50"
                 >
-                  {updatingStatus ? "Menyimpan..." : "Simpan Status Pesanan"}
+                  {updatingStatus ? "Menyimpan..." : "Simpan Status Pengiriman"}
                 </button>
               </div>
             </form>
+
+            {/* BAGIAN 3: LOG EMAIL TRANSAKSIONAL & RETRY */}
+            <div className="border-t border-outline-variant pt-sm space-y-xs">
+              <p className="text-xs font-bold uppercase text-on-surface-variant">
+                Log Notifikasi Email ({emailLogs.length})
+              </p>
+              {emailLogs.length === 0 ? (
+                <p className="text-xs text-on-surface-variant">
+                  Belum ada catatan pengiriman email untuk pesanan ini.
+                </p>
+              ) : (
+                <div className="space-y-1 max-h-40 overflow-y-auto">
+                  {emailLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="rounded-lg border border-outline-variant px-sm py-xs text-xs flex flex-wrap items-center justify-between gap-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-primary">
+                          {log.event_type} ({log.recipient_type}: {log.recipient_email})
+                        </span>
+                        {log.error_message && (
+                          <p className="text-[11px] text-error truncate max-w-md">
+                            {log.error_message}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-xs">
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            EMAIL_STATUS_BADGE[log.status] ||
+                            EMAIL_STATUS_BADGE.pending
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                        {log.status === "failed" && (
+                          <button
+                            type="button"
+                            disabled={retryingLogId === log.id}
+                            onClick={() => handleRetryEmail(log.id)}
+                            className="text-[11px] font-bold text-secondary hover:underline disabled:opacity-50"
+                          >
+                            {retryingLogId === log.id ? "Mengirim..." : "Kirim Ulang"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

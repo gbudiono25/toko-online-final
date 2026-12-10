@@ -4,6 +4,7 @@ import { useCart } from "../context/CartContext";
 import MaterialIcon from "../components/MaterialIcon";
 import { formatRupiah, parsePriceNumber } from "../lib/format";
 import { createOrder, saveRecentOrder } from "../services/orders";
+import { triggerOrderEmail } from "../services/emailNotifications";
 
 function generateRequestId() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -16,24 +17,31 @@ const SHIPPING_PREFERENCES = [
   {
     id: "reg",
     name: "Reguler (J&T / JNE / SiCepat)",
-    desc: "Estimasi 2-4 hari kerja — tarif akan dikonfirmasi toko",
+    desc: "Estimasi 2-4 hari kerja — ongkos kirim dikonfirmasi toko",
   },
   {
     id: "exp",
     name: "Ekspres / Next Day",
-    desc: "Pengiriman lebih cepat — tarif akan dikonfirmasi toko",
+    desc: "Pengiriman lebih cepat — ongkos kirim dikonfirmasi toko",
   },
   {
     id: "inst",
     name: "Kurir Instan / Same Day",
-    desc: "Khusus area terjangkau — tarif akan dikonfirmasi toko",
+    desc: "Khusus area terjangkau — ongkos kirim dikonfirmasi toko",
   },
   {
     id: "cargo",
-    name: "Kargo (Barang Besar / Berat)",
-    desc: "Hemat untuk paket besar — tarif akan dikonfirmasi toko",
+    name: "Kargo (barang besar/berat)",
+    desc: "Hemat untuk paket besar/berat — ongkos kirim dikonfirmasi toko",
+  },
+  {
+    id: "mobil_toko",
+    name: "Mobil Toko",
+    desc: "Pengiriman langsung armada toko — jadwal & biaya dikonfirmasi toko",
   },
 ];
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
@@ -69,7 +77,6 @@ export default function CheckoutPage() {
     .concat(`|${promoCode}`);
 
   useEffect(() => {
-    // Buat request ID baru hanya jika isi keranjang atau promo berubah
     clientRequestIdRef.current = generateRequestId();
   }, [cartSignature]);
 
@@ -103,6 +110,10 @@ export default function CheckoutPage() {
       setSubmitError("Nomor WhatsApp/HP wajib diisi.");
       return;
     }
+    if (!customer.email.trim() || !EMAIL_REGEX.test(customer.email.trim())) {
+      setSubmitError("Alamat email yang valid wajib diisi untuk pengiriman ringkasan & tautan pesanan.");
+      return;
+    }
     if (!customer.address.trim() || !customer.city.trim()) {
       setSubmitError("Alamat lengkap dan Kota/Kabupaten wajib diisi.");
       return;
@@ -121,7 +132,7 @@ export default function CheckoutPage() {
         shipping_postal_code: customer.postalCode.trim(),
         shipping_notes: customer.notes.trim(),
         shipping_method: selectedShipping.name,
-        shipping_cost: 0, // Belum final — akan ditetapkan & dikonfirmasi toko
+        shipping_cost: 0,
         promo_code: promoCode || "",
         items: items.map((item) => ({
           product_id: item.productId || item.id,
@@ -145,6 +156,15 @@ export default function CheckoutPage() {
         totalAmount: created.total_amount ?? provisionalTotal,
         customerName: customer.name.trim(),
         createdAt: new Date().toISOString(),
+      });
+
+      // Picu email ringkasan pesanan & notifikasi admin secara non-blocking
+      triggerOrderEmail({
+        orderId: created.id,
+        orderNumber: created.order_number,
+        accessToken: created.access_token,
+        eventType: "order_created",
+        eventRef: created.id,
       });
 
       clearCart();
@@ -202,7 +222,7 @@ export default function CheckoutPage() {
 
   return (
     <main className="max-w-container-max mx-auto px-gutter py-lg min-h-screen">
-      {/* Stepper 2 Langkah */}
+      {/* Stepper */}
       <div className="flex flex-wrap items-center gap-xs text-xs font-semibold text-on-surface-variant mb-md">
         <Link
           to="/cart"
@@ -251,7 +271,7 @@ export default function CheckoutPage() {
               Data Penerima &amp; Alamat Pengiriman
             </h2>
             <p className="text-xs text-on-surface-variant">
-              Tidak perlu mendaftar akun. Pastikan nomor WhatsApp aktif agar toko mudah menghubungi Anda saat tagihan final siap.
+              Tidak perlu mendaftar akun. Email dan nomor WhatsApp aktif digunakan untuk mengirim ringkasan pesanan, tagihan final, serta tautan aman untuk membuka detail pesanan Anda.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm">
               <div>
@@ -282,10 +302,11 @@ export default function CheckoutPage() {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-primary mb-1">
-                  Email (Opsional)
+                  Email <span className="text-error">*</span>
                 </label>
                 <input
                   type="email"
+                  required
                   value={customer.email}
                   onChange={handleFieldChange("email")}
                   placeholder="nama@email.com"
@@ -345,12 +366,12 @@ export default function CheckoutPage() {
             </div>
           </div>
 
-          {/* Preferensi Pengiriman (Ongkir Belum Final) */}
+          {/* Pilihan Metode Pengiriman (termasuk Mobil Toko) */}
           <div className="bg-white p-md rounded-xl border border-outline-variant shadow-sm space-y-md">
             <div className="flex flex-wrap items-center justify-between gap-xs">
               <h2 className="font-headline-sm text-lg text-primary flex items-center gap-xs">
                 <MaterialIcon name="local_shipping" className="text-secondary" />
-                Preferensi Pengiriman
+                Pilihan Metode Pengiriman
               </h2>
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
                 Ongkos kirim akan dikonfirmasi toko
@@ -362,7 +383,7 @@ export default function CheckoutPage() {
                   key={opt.id}
                   className={`relative flex cursor-pointer rounded-lg border p-sm transition-colors ${
                     shippingPref === opt.id
-                      ? "border-secondary bg-surface-container-low"
+                      ? "border-secondary bg-surface-container-low ring-1 ring-secondary"
                       : "border-outline-variant hover:bg-surface-container-low"
                   }`}
                 >
@@ -375,7 +396,16 @@ export default function CheckoutPage() {
                     onChange={(e) => setShippingPref(e.target.value)}
                   />
                   <div className="w-full space-y-0.5">
-                    <p className="font-bold text-primary text-sm">{opt.name}</p>
+                    <div className="flex items-center justify-between gap-xs">
+                      <p className="font-bold text-primary text-sm">{opt.name}</p>
+                      {shippingPref === opt.id && (
+                        <MaterialIcon
+                          name="check_circle"
+                          className="text-secondary text-[18px]"
+                          fill={1}
+                        />
+                      )}
+                    </div>
                     <p className="text-xs text-on-surface-variant">{opt.desc}</p>
                   </div>
                 </label>
@@ -383,7 +413,7 @@ export default function CheckoutPage() {
             </div>
           </div>
 
-          {/* Bagian Pemesanan & Informasi Alur Pembayaran (Tanpa Pilih Rekening / Upload Bukti) */}
+          {/* Bagian Pemesanan & Informasi Tahap Pembayaran */}
           <div className="bg-white p-md rounded-xl border border-outline-variant shadow-sm space-y-md">
             <h2 className="font-headline-sm text-lg text-primary flex items-center gap-xs">
               <MaterialIcon name="assignment" className="text-secondary" />
@@ -392,15 +422,17 @@ export default function CheckoutPage() {
 
             <div className="rounded-xl bg-surface-container-low border border-outline-variant p-md space-y-xs text-body-sm">
               <p className="font-bold text-primary flex items-center gap-xs">
-                <MaterialIcon name="account_balance" className="text-secondary text-[20px]" />
+                <MaterialIcon
+                  name="account_balance"
+                  className="text-secondary text-[20px]"
+                />
                 Transfer Bank Manual (Setelah Konfirmasi Toko)
               </p>
               <p className="text-on-surface-variant text-xs leading-relaxed">
-                Pada tahap ini Anda <strong>belum perlu melakukan transfer</strong> dan belum perlu memilih rekening atau mengunggah bukti bayar. Setelah pesanan dibuat, toko akan mengecek ketersediaan stok serta menetapkan ongkos kirim dan tagihan final. Informasi rekening tujuan dan batas pembayaran <strong>H+2 pkl. 23:59 WIB</strong> akan muncul di halaman detail pesanan Anda setelah dikonfirmasi toko.
+                Pada tahap ini Anda <strong>belum perlu melakukan transfer</strong> dan belum perlu memilih rekening atau mengunggah bukti bayar. Setelah pesanan dibuat, toko akan memeriksa ketersediaan stok serta menetapkan ongkos kirim dan tagihan final. Informasi rekening tujuan dan batas pembayaran <strong>H+2 pkl. 23:59 WIB</strong> akan dikirim melalui email serta tampil otomatis di halaman detail pesanan Anda.
               </p>
             </div>
 
-            {/* Metode Lain: Segera Hadir */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-sm">
               <div className="flex items-center justify-between gap-sm border border-outline-variant/60 bg-surface-container-low/50 p-sm rounded-lg opacity-60 cursor-not-allowed">
                 <div className="flex items-center gap-sm">
@@ -418,7 +450,10 @@ export default function CheckoutPage() {
               <div className="flex items-center justify-between gap-sm border border-outline-variant/60 bg-surface-container-low/50 p-sm rounded-lg opacity-60 cursor-not-allowed">
                 <div className="flex items-center gap-sm">
                   <div className="w-8 h-8 rounded-full bg-outline/30 text-on-surface-variant flex items-center justify-center">
-                    <MaterialIcon name="account_balance_wallet" className="text-sm" />
+                    <MaterialIcon
+                      name="account_balance_wallet"
+                      className="text-sm"
+                    />
                   </div>
                   <span className="font-semibold text-sm text-on-surface-variant">
                     E-Wallet

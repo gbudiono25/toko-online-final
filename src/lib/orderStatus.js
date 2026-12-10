@@ -166,6 +166,14 @@ export function computeFinalTotal({
 /**
  * Mengembalikan kunci status pembayaran yang ditampilkan ke pengguna.
  */
+export function isExactPaymentAmount(transferAmount, finalTotal) {
+  const paid = Number(transferAmount);
+  const due = Number(finalTotal);
+  if (!Number.isFinite(paid) || !Number.isFinite(due)) return false;
+  if (paid <= 0 || due <= 0) return false;
+  return paid === due;
+}
+
 export function getEffectivePaymentStatusKey(
   order,
   confirmations = [],

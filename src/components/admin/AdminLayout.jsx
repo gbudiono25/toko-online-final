@@ -34,8 +34,8 @@ export default function AdminLayout() {
     },
     {
       to: "/admin/payments",
-      icon: "fact_check",
-      label: "Verifikasi Pembayaran",
+      icon: "payments",
+      label: "Pembayaran",
       badge: pendingCount,
     },
     {
