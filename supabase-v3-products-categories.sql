@@ -10,8 +10,17 @@ create extension if not exists "pgcrypto";
 -- 1. Pembaruan Tabel public.categories
 -- ----------------------------------------------------------------------------
 alter table public.categories
+  add column if not exists description text,
   add column if not exists is_active boolean not null default true,
-  add column if not exists sort_order integer not null default 0;
+  add column if not exists sort_order integer not null default 0,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+
+-- Pastikan kolom pendukung di public.product_variants juga tersedia
+alter table public.product_variants
+  add column if not exists reserved_quantity integer not null default 0,
+  add column if not exists is_active boolean not null default true,
+  add column if not exists updated_at timestamptz not null default now();
 
 -- RLS Kategori: publik hanya baca kategori aktif; admin penuh
 drop policy if exists "allow_read_access_to_categories" on public.categories;
@@ -27,15 +36,23 @@ create policy "admin_write_categories" on public.categories
 -- 2. Pembaruan Tabel public.products (SKU unik, harga normal/promo, satuan, stok, aktif, unggulan)
 -- ----------------------------------------------------------------------------
 alter table public.products
+  add column if not exists category_id uuid references public.categories(id) on delete set null,
   add column if not exists sku text,
   add column if not exists description text,
   add column if not exists regular_price numeric not null default 0,
   add column if not exists promo_price numeric,
+  add column if not exists old_price numeric,
   add column if not exists unit text not null default 'pcs',
   add column if not exists stock_quantity integer not null default 0,
   add column if not exists is_active boolean not null default true,
   add column if not exists is_featured boolean not null default false,
-  add column if not exists image_path text;
+  add column if not exists badge_text text,
+  add column if not exists badge_type text,
+  add column if not exists image_url text,
+  add column if not exists image_path text,
+  add column if not exists alt_text text,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
 
 -- Backfill aman untuk produk yang sudah ada agar konsisten
 update public.products p
