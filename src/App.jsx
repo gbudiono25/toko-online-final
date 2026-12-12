@@ -24,6 +24,8 @@ const CheckoutPage = lazy(() => import("./pages/CheckoutPage"));
 const OrderPaymentPage = lazy(() => import("./pages/OrderPaymentPage"));
 const OrdersHistoryPage = lazy(() => import("./pages/OrdersHistoryPage"));
 const AdminLoginPage = lazy(() => import("./pages/admin/AdminLoginPage"));
+const AdminProductsPage = lazy(() => import("./pages/admin/AdminProductsPage"));
+const AdminCategoriesPage = lazy(() => import("./pages/admin/AdminCategoriesPage"));
 const AdminOrdersPage = lazy(() => import("./pages/admin/AdminOrdersPage"));
 const AdminPaymentsPage = lazy(() => import("./pages/admin/AdminPaymentsPage"));
 const AdminSettingsPage = lazy(() => import("./pages/admin/AdminSettingsPage"));
@@ -87,6 +89,8 @@ function AppShell() {
             }
           >
             <Route index element={<Navigate to="/admin/orders" replace />} />
+            <Route path="products" element={<AdminProductsPage />} />
+            <Route path="categories" element={<AdminCategoriesPage />} />
             <Route path="orders" element={<AdminOrdersPage />} />
             <Route path="payments" element={<AdminPaymentsPage />} />
             <Route path="settings" element={<AdminSettingsPage />} />

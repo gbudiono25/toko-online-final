@@ -20,7 +20,8 @@ export default function ProductList() {
     async function loadProducts() {
       try {
         const data = await fetchProducts();
-        const normalized = (data || []).map((product) => {
+        const activeOnly = (data || []).filter((product) => product.is_active !== false);
+        const normalized = activeOnly.map((product) => {
           const activeVariant = Array.isArray(product.product_variants)
             ? product.product_variants.find((v) => v.is_active) || product.product_variants[0]
             : null;

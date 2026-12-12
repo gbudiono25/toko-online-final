@@ -28,6 +28,16 @@ export default function AdminLayout() {
 
   const navItems = [
     {
+      to: "/admin/products",
+      icon: "inventory_2",
+      label: "Produk",
+    },
+    {
+      to: "/admin/categories",
+      icon: "category",
+      label: "Kategori",
+    },
+    {
       to: "/admin/orders",
       icon: "shopping_bag",
       label: "Pesanan",

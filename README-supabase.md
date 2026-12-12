@@ -6,6 +6,7 @@
 3. `supabase-order-confirmation-flow.sql` — pemisahan alur pemesanan vs pembayaran dan batas waktu **H+2 pkl. 23:59 WIB**.
 4. `supabase-fix-create-order.sql` — perbaikan `gen_random_uuid()` & idempotency `client_request_id`.
 5. **`supabase-v2-transactions-stock-email.sql`** — reservasi stok anti-overselling (`reserved_quantity`), pengiriman **Mobil Toko**, audit koreksi tagihan (`order_bill_revisions`), bucket `payment-proofs` **private** (akses Signed URL khusus admin), tabel antrean email (`email_logs`), dan pembaruan seluruh RPC atomik.
+6. **`supabase-v3-products-categories.sql`** — Manajemen Produk (CRUD, SKU unik, harga normal/promo, satuan, stok, status aktif/nonaktif, produk unggulan), Manajemen Kategori (aktif/nonaktif, proteksi hapus), Storage bucket **`product-images`**, dan tabel **`stock_movements`** untuk riwayat pergerakan stok.
 
 ## 2. Membuat Akun Admin
 1. Masuk ke **Authentication → Users → Add user → Create new user** (centang **Auto Confirm User**).
